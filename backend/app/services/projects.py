@@ -1,5 +1,6 @@
 """Business rules for projects. Routes call these; they never touch HTTP."""
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select
 
 from ..models.project import Project, utc_now
@@ -37,9 +38,18 @@ def create_project(session: Session, data: ProjectCreate) -> Project:
     _check_name_free(session, data.name)
     project = Project(**data.model_dump())
     session.add(project)
-    session.commit()
+    _commit_or_name_taken(session, data.name)
     session.refresh(project)
     return project
+
+
+def _commit_or_name_taken(session: Session, name: str) -> None:
+    """Commit; if the database's unique rule on name fires (two saves at once), report it as a 409, not a 500."""
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise ProjectNameTakenError(name)
 
 
 def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Project:
@@ -53,7 +63,7 @@ def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Pr
         setattr(project, field, value)
     project.updated_at = utc_now()
     session.add(project)
-    session.commit()
+    _commit_or_name_taken(session, project.name)
     session.refresh(project)
     return project
 

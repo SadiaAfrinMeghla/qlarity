@@ -101,3 +101,13 @@ def test_delete_then_gone(client):
     assert client.delete("/api/projects/1").status_code == 204
     assert client.get("/api/projects/1").status_code == 404
     assert client.delete("/api/projects/1").status_code == 404
+
+
+def test_duplicate_that_slips_past_the_check_is_409_not_500(client, monkeypatch):
+    """Two saves at the same moment can both pass the name check; the database's unique rule must still give 409."""
+    from backend.app.services import projects as service
+
+    create(client)
+    monkeypatch.setattr(service, "_check_name_free", lambda *a, **k: None)
+    assert create(client).status_code == 409
+    assert len(client.get("/api/projects").json()) == 1

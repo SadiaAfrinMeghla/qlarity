@@ -32,7 +32,7 @@ uvicorn backend.app.main:app --reload --port 8000
 | http://localhost:8000/docs | API documentation (Swagger UI) |
 | http://localhost:8000/redoc | API documentation (ReDoc) |
 
-To start again with the sample data: **Settings → Reset demo data**.
+Project details are stored in the SQLite database at `data/qlarity.db`. Files, documents and test cases are still kept in the browser's local storage until later chunks move them to the database.
 
 ## Project structure
 

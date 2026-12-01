@@ -4,7 +4,9 @@ const LS='aiqa-proto-v1';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ic=n=>`<i data-lucide="${n}"></i>`;
-const now=()=>new Date().toISOString();
+const now=()=>new Date().toISOString()
+/* today's date in the user's own timezone (toISOString() is UTC and can be a day behind) */
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const clone=o=>JSON.parse(JSON.stringify(o));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const fd=d=>d?new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'—';
@@ -112,9 +114,16 @@ seller:{
 }};
 
 /* ---------- state ---------- */
-const mkProject=o=>Object.assign({id:uid(),name:'',desc:'',client:'',type:'Web application',start:now().slice(0,10),status:'Not Started',pack:'apex',updated:now(),files:[],pasted:'',analysis:null,reqs:[],qs:[],reqApproved:false,docs:{},plan:[],scen:[],tc:[],nr:{}},o);
+const mkProject=o=>Object.assign({id:uid(),name:'',desc:'',client:'',type:'Web application',start:today(),status:'Not Started',pack:'apex',updated:now(),files:[],pasted:'',analysis:null,reqs:[],qs:[],reqApproved:false,docs:{},plan:[],scen:[],tc:[],nr:{}},o);
+/* UI project <-> API project */
+const toApi=o=>({name:o.name,description:o.desc,client:o.client,project_type:o.type,start_date:o.start||null,status:o.status});
+const fromApi=r=>({id:r.id,name:r.name,desc:r.description,client:r.client,type:r.project_type,start:r.start_date||'',status:r.status,srvStatus:r.status,created:r.created_at,updated:r.updated_at});
+/* The workflow changes a project's status in the browser (e.g. Not Started -> In Progress).
+   Send any such change to the server so it survives a reload. */
+function syncStatuses(){S.projects.forEach(p=>{if(p.srvStatus===undefined||p.status===p.srvStatus)return;const s=p.status;p.srvStatus=s;
+  api.updateProject(p.id,{status:s}).catch(err=>toast(`Could not save the status of ${p.name}: ${err.message}`,'bad'))})}
 let S,U={q:{},modal:null,busy:null,editPlan:null,view:'cards',drag:false};
-const P=id=>S.projects.find(p=>p.id===(id||S.cur))||S.projects[0];
+const P=id=>S.projects.find(p=>String(p.id)===String(id||S.cur))||S.projects[0];
 const cur=(p,k)=>{const d=p.docs[k];return d&&d.versions.length?d.versions[d.versions.length-1]:null};
 const st=(p,k)=>{const c=cur(p,k);return c?c.st:null};
 const openQ=p=>p.qs.filter(q=>q.status!=='Answered').length;
@@ -229,7 +238,7 @@ function seed(){
     .forEach(a=>S.activity.unshift({id:uid(),pid:a[0],kind:a[1],txt:a[2],d:d(a[3])}));
 }
 let warned=false;
-function save(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){if(!warned){warned=true;setTimeout(()=>toast('This browser is not saving data. Changes will be lost when you refresh.','warn'),0)}}}
+function save(){syncStatuses();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){if(!warned){warned=true;setTimeout(()=>toast('This browser is not saving data. Changes will be lost when you refresh.','warn'),0)}}}
 function load(){try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1&&s.projects){S=s;return}}catch(e){}seed()}
 
 /* ---------- gates ---------- */
@@ -603,14 +612,14 @@ V.settings=()=>`<div class="ph"><div><h1>Settings</h1><p class="sub">Profile and
    <p class="note" style="margin-bottom:14px">Your name is recorded as the approver on documents you approve.</p><button class="btn" type="submit">${ic('save')}Save profile</button></div></form>
   <div class="stack"><div class="card"><div class="card-h"><h2>AI model</h2><span class="push">${badge('AI')}</span></div><div class="pad"><p>Planned: Gemini free tier, called from a Python backend.</p><p class="note" style="margin-top:6px">In this prototype every agent response is simulated from sample data. No requirement text leaves your browser.</p></div></div>
   <div class="card"><div class="card-h"><h2>ID formats</h2></div><div class="pad" style="display:grid;gap:6px">${[['Requirements','REQ-001'],['Clarifications','Q-01'],['Scenarios','TS-001'],['Test cases','TC-001']].map(x=>`<div class="row" style="justify-content:space-between"><span class="why">${x[0]}</span><code>${x[1]}</code></div>`).join('')}<p class="note">IDs are assigned by the app in sequence and never reused within a project.</p></div></div>
-  <div class="card"><div class="card-h"><h2>Demo data</h2></div><div class="pad">${btn('Reset demo data','resetDemo',{cls:'danger',icon:'rotate-ccw'})}<p class="note" style="margin-top:8px">Restores the three sample projects and clears your changes.</p></div></div></div></div>`;
-V.help=()=>`<div class="ph"><div><h1>Help & Support</h1><p class="sub">How the version 1 workflow fits together.</p></div>${btn('Start with Apex Checkout','open',{x:'apex',icon:'play'})}</div>
+  </div></div>`;
+V.help=()=>`<div class="ph"><div><h1>Help & Support</h1><p class="sub">How the version 1 workflow fits together.</p></div>${btn('Go to Projects','go',{x:'projects',icon:'folder-kanban'})}</div>
   <div class="grid2 eq"><div class="card"><div class="card-h"><h2>The workflow</h2></div><div class="pad md">${mdHtml('1. Create a project and upload or paste the requirements.\n2. Run Requirement Analysis to get modules, an inventory, gaps and questions.\n3. Answer every clarification question, then approve the requirements.\n4. Generate, review and approve the QA Test Plan.\n5. Generate, review and approve Test Scenarios.\n6. Generate, review and approve Test Cases.\n7. Check the RTM, which updates automatically.\n8. Export the documents as Markdown or Excel.')}</div></div>
   <div class="card"><div class="card-h"><h2>Workflow gates</h2></div><div class="pad md">${mdHtml('- QA Planning needs approved requirements.\n- Scenarios need an approved QA Test Plan.\n- Test cases need approved scenarios.\n- RTM needs requirements and test cases.\n- AI output always starts as Draft; only a person approves.\n- Regenerating or editing an approved document creates a new version.\n- Changing requirements marks linked documents Needs Review.')}</div></div></div>
   <div class="card"><div class="card-h"><h2>FAQ</h2></div>
   <details><summary>Why is a button disabled?</summary><p>Hover or focus it: the tooltip and the banner on the tab say which earlier step is missing.</p></details>
   <details><summary>Does this prototype call an AI model?</summary><p>No. Agent outputs are predefined sample data, shown after a short simulated run.</p></details>
-  <details><summary>Where is my data stored?</summary><p>In this browser's local storage. Use Settings → Reset demo data to start again.</p></details>
+  <details><summary>Where is my data stored?</summary><p>Project details (name, client, status and dates) are saved in the Qlarity database. Files, documents and test cases are still kept in this browser's local storage for now.</p></details>
   <details><summary>Who do I contact for support?</summary><p>Support is not connected in the prototype. In the real product this would link to your QA lead or the tool's issue tracker.</p></details></div>`;
 
 /* ---------- modals ---------- */
@@ -619,11 +628,11 @@ function renderModal(){
   if(!m){root.innerHTML='';return}
   let h='';const p=P(m.pid);
   if(m.kind==='confirm')h=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${esc(m.title)}</h2><button class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><p>${esc(m.body)}</p></div><div class="mf"><button class="btn sec" data-a="close">Cancel</button><button class="btn ${m.danger?'danger':''}" data-a="confirmOk">${esc(m.ok)}</button></div></div>`;
-  if(m.kind==='project'){const e=m.edit?P():{};h=`<form class="modal" id="projForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.edit?'Project settings':'Create New Project'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
-   <div class="field"><label for="pn">Project Name *</label><input id="pn" value="${esc(e.name||'')}" placeholder="e.g. Apex Checkout Phase 2">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div>
-   <div class="field"><label for="pd">Project Description</label><textarea id="pd" rows="3" placeholder="What is being built and tested">${esc(e.desc||'')}</textarea></div>
-   <div class="two"><div class="field"><label for="pc">Client / Organization</label><input id="pc" value="${esc(e.client||'')}"></div><div class="field"><label for="pt">Project Type</label><select id="pt" style="width:100%">${['Web application','E-commerce web application','Mobile application','Web portal','API / Backend service','Desktop application'].map(o=>`<option ${o===e.type?'selected':''}>${o}</option>`).join('')}</select></div>
-   <div class="field"><label for="ps">Start Date</label><input id="ps" type="date" value="${esc(e.start||now().slice(0,10))}"></div><div class="field"><label for="pst">Project Status</label><select id="pst" style="width:100%">${['Not Started','In Progress','On Hold','Completed'].map(o=>`<option ${o===(e.status||'Not Started')?'selected':''}>${o}</option>`).join('')}</select></div></div></div>
+  if(m.kind==='project'){const e=Object.assign({},m.edit?P():{},m.draft||{});h=`<form class="modal" id="projForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.edit?'Project settings':'Create New Project'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
+   <div class="field"><label for="pn">Project Name *</label><input id="pn" maxlength="120" value="${esc(e.name||'')}" placeholder="e.g. Apex Checkout Phase 2">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div>
+   <div class="field"><label for="pd">Project Description</label><textarea id="pd" rows="3" maxlength="2000" placeholder="What is being built and tested">${esc(e.desc||'')}</textarea></div>
+   <div class="two"><div class="field"><label for="pc">Client / Organization</label><input id="pc" maxlength="120" value="${esc(e.client||'')}"></div><div class="field"><label for="pt">Project Type</label><select id="pt" style="width:100%">${['Web application','E-commerce web application','Mobile application','Web portal','API / Backend service','Desktop application'].map(o=>`<option ${o===e.type?'selected':''}>${o}</option>`).join('')}</select></div>
+   <div class="field"><label for="ps">Start Date</label><input id="ps" type="date" value="${esc(e.start||today())}"></div><div class="field"><label for="pst">Project Status</label><select id="pst" style="width:100%">${['Not Started','In Progress','On Hold','Completed'].map(o=>`<option ${o===(e.status||'Not Started')?'selected':''}>${o}</option>`).join('')}</select></div></div></div>
    <div class="mf">${m.edit?`<button type="button" class="btn danger" data-a="delProject" style="margin-right:auto">${ic('trash-2')}Delete project</button>`:''}<button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">${m.edit?'Save changes':'Create project'}</button></div></form>`}
   if(m.kind==='req'){const r=m.id?p.reqs.find(x=>x.id===m.id):{};h=`<form class="modal" id="reqForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.id?'Edit '+m.id:'Add requirement'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
    ${p.reqApproved||cur(p,'plan')?gateBox('Changing requirements resets approval and marks linked documents Needs Review.'):''}
@@ -669,6 +678,9 @@ function icons(){try{if(window.lucide)window.lucide.createIcons({attrs:{'stroke-
 window.__icons=icons;
 function render(){
   const a=document.activeElement,fid=a&&a.id,sel=a&&a.selectionStart!=null?[a.selectionStart,a.selectionEnd]:null;
+  if(U.loading){$('app').innerHTML='<p style="padding:40px;font-family:Inter,sans-serif;color:#64748B">Loading Qlarity…</p>';return}
+  if(U.err){$('app').innerHTML=`<div class="wrap" style="padding:60px 0">${empty('triangle-alert','Cannot load projects',esc(U.err),btn('Try again','retry',{icon:'refresh-cw'}))}</div>`;icons();return}
+  if(!S.projects.length){$('app').innerHTML=`<div class="wrap" style="padding:60px 0">${empty('folder-plus','Welcome to Qlarity','You have no projects yet. Create your first project to start.',btn('Create New Project','newProject',{icon:'folder-plus'}))}</div>`;icons();return}
   if(!P(S.cur))S.cur=S.projects[0].id;
   const page=V[S.r.page]?S.r.page:'dashboard';
   $('app').innerHTML=`<div class="app ${S.side?'col':''}">${sidebar()}<div><div class="top"><div class="wrap top-in"><button class="icon-btn" data-a="side" aria-label="Collapse sidebar">${ic(S.side?'panel-left-open':'panel-left-close')}<span class="sr">☰</span></button><nav class="crumb" aria-label="Breadcrumb">${crumbs()}</nav><span class="date">${new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</span></div></div><main class="content wrap">${V[page]()}</main></div></div>`;
@@ -697,6 +709,7 @@ document.addEventListener('click',e=>{
   if(U.editPlan&&['go','tab','open'].includes(a)&&!(a==='tab'&&x==='plan')){confirmBox('Discard plan changes?','You have unsaved edits in the QA Test Plan.','Discard',()=>{U.editPlan=null;el.click()},true);return}
   if(U.busy&&['editReq','editScen','editTc','delTc','delScen','delReq','editPlan','rmFile','approveReq','review','approve','markAns','editAns','reopenReq','delProject'].includes(a)){toast('Wait for the agent to finish first.','warn');return}
   switch(a){
+  case 'retry':loadProjects();break;
   case 'go':closeModal();go(x);break;
   case 'side':S.side=!S.side;save();render();break;
   case 'open':closeModal();S.cur=x;go('ws:overview');break;
@@ -741,9 +754,10 @@ document.addEventListener('click',e=>{
   case 'delScen':confirmBox(`Delete ${x}?`,`Test cases linked to ${x} stay, but will point to a missing scenario. This creates a new Draft version if the scenarios were approved.`,'Delete',()=>{p.scen=p.scen.filter(s=>s.id!==x);touched(p,'scen');log(p,'info',`${x} deleted in ${p.name}`);save();render();toast(`${x} deleted.`)},true);break;
   case 'editTc':U.modal={kind:'tc',pid:p.id,id:x};renderModal();break;
   case 'delTc':confirmBox(`Delete ${x}?`,'The RTM recalculates immediately. The ID will not be reused.','Delete',()=>{p.tc=p.tc.filter(t=>t.id!==x);p.retired=(p.retired||[]).concat(x);touched(p,'tc');log(p,'warn',`${x} deleted in ${p.name}; RTM recalculated`);save();render();toast(`${x} deleted. RTM coverage is now ${coverage(p).pct}%.`)},true);break;
-  case 'delProject':{closeModal();const pp=P();if(S.projects.length<2){toast('This is the only project. Create another one before deleting it.','warn');break}
-    confirmBox(`Delete ${pp.name}?`,`All requirements, documents, versions and test cases in ${pp.name} are removed from this browser. This cannot be undone.`,'Delete project',()=>{S.projects=S.projects.filter(z=>z.id!==pp.id);S.runs=S.runs.filter(z=>z.pid!==pp.id);S.activity=S.activity.filter(z=>z.pid!==pp.id);S.cur=S.projects[0].id;S.r={page:'projects',tab:'overview'};save();render();toast(`${pp.name} deleted.`)},true);break}
-  case 'resetDemo':confirmBox('Reset demo data?','All projects return to the sample state and your changes are removed.','Reset',()=>{seed();U={q:{},modal:null,busy:null,editPlan:null,view:'cards',drag:false};save();render();toast('Demo data restored.')},true);break;
+  case 'delProject':{closeModal();const pp=P();
+    confirmBox(`Delete ${pp.name}?`,`${pp.name} and all its requirements, documents, versions and test cases are deleted. This cannot be undone.`,'Delete project',async()=>{
+      try{await api.deleteProject(pp.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}
+      S.projects=S.projects.filter(z=>z.id!==pp.id);S.runs=S.runs.filter(z=>z.pid!==pp.id);S.activity=S.activity.filter(z=>z.pid!==pp.id);S.cur=S.projects.length?S.projects[0].id:null;S.r={page:'projects',tab:'overview'};save();render();toast(`${pp.name} deleted.`)},true);break}
   }
 });
 document.addEventListener('input',e=>{
@@ -765,15 +779,21 @@ document.addEventListener('dragover',e=>{const z=e.target.closest&&e.target.clos
 document.addEventListener('dragleave',e=>{const z=e.target.closest&&e.target.closest('#drop');if(z&&!z.contains(e.relatedTarget)){U.drag=false;z.classList.remove('on')}});
 document.addEventListener('drop',e=>{const z=e.target.closest&&e.target.closest('#drop');if(z){e.preventDefault();U.drag=false;addFiles(e.dataTransfer.files)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&U.modal)closeModal()});
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target,m=U.modal,v=id=>($(id)?$(id).value:'').trim();
   if(f.id==='setForm'){if(!v('setName'))return toast('Name is required.','bad');S.settings.name=v('setName');S.settings.role=v('setRole')||'QA Engineer';S.settings.email=v('setEmail');save();render();toast('Profile saved.');return}
-  if(f.id==='projForm'){if(!v('pn')){m.err='Project name is required.';renderModal();return}
+  if(f.id==='projForm'){
     const o={name:v('pn'),desc:v('pd'),client:v('pc'),type:$('pt').value,start:v('ps'),status:$('pst').value};
-    if(S.projects.some(p=>p.name.toLowerCase()===o.name.toLowerCase()&&(!m.edit||p.id!==P().id))){m.err='A project with this name already exists.';renderModal();return}
-    if(m.edit){Object.assign(P(),o);P().updated=now();closeModal();save();render();toast('Project updated.');return}
-    if(S.projects.some(p=>p.name.toLowerCase()===o.name.toLowerCase())){m.err='A project with this name already exists.';renderModal();return}
-    const p=mkProject(o);S.projects.unshift(p);S.cur=p.id;log(p,'info',`Project ${p.name} created`);closeModal();S.r={page:'ws',tab:'requirements'};save();render();toast(`${p.name} created. Upload or paste requirements to start.`);return}
+    m.draft=o; // keep what was typed if the form is redrawn with an error
+    if(!o.name){m.err='Project name is required.';renderModal();return}
+    if(m.saving)return;m.saving=true;
+    try{
+      if(m.edit){const pr=P();const r=await api.updateProject(pr.id,toApi(o));Object.assign(pr,fromApi(r));closeModal();save();render();toast('Project updated.');return}
+      const r=await api.createProject(toApi(o));
+      const p=Object.assign(mkProject({}),fromApi(r));S.projects.unshift(p);S.cur=p.id;log(p,'info',`Project ${p.name} created`);closeModal();S.r={page:'ws',tab:'requirements'};save();render();toast(`${p.name} created. Upload or paste requirements to start.`);
+    }catch(err){m.err=err.message;renderModal()}
+    finally{m.saving=false}
+    return}
   const p=P(m&&m.pid);
   if(f.id==='reqForm'){if(!v('rt')){m.err='Title is required.';renderModal();return}
     const o={module:v('rm')||'General',title:v('rt'),desc:v('rd'),type:$('rty').value,status:$('rs').value,source:v('rsrc')||'Manual entry'};
@@ -791,5 +811,22 @@ document.addEventListener('submit',e=>{
     closeModal();touched(p,'tc');log(p,'info',`${ME()} ${m.id?'edited':'added'} ${id} in ${p.name}`);save();render();toast(`${id} saved. RTM coverage ${coverage(p).pct}%.`);return}
 });
 
-load();render();
+async function loadProjects(){
+  U.loading=true;U.err=null;render();
+  try{
+    const rows=await api.listProjects();
+    const old=new Map(S.projects.map(p=>[String(p.id),p]));
+    // Reuse browser-side workspace data only if it belongs to this exact server project.
+    // SQLite can reuse an id after a delete, so the creation time must match too.
+    const mine=(o,r)=>o&&(!o.created||o.created===r.created_at)?o:{};
+    S.projects=rows.map(r=>Object.assign(mkProject({}),mine(old.get(String(r.id)),r),fromApi(r)));
+    const ids=new Set(S.projects.map(p=>String(p.id)));
+    S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
+    S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
+    if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
+  }catch(e){U.err=e.message}
+  U.loading=false;save();render();
+}
+
+load();loadProjects();
 }
