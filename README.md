@@ -8,18 +8,29 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 2: UI prototype with separate HTML, CSS and JS.** The full interface runs in the browser with sample data. The AI agents are simulated; no model is called yet.
+**Chunk 3: FastAPI backend serves the UI.** The interface runs with sample data and the AI agents are still simulated. The backend has its first endpoint, `/api/health`, and auto-generated API docs.
 
 ## Run it locally
 
 Requirements: Python 3.12 and an internet connection (for fonts, icons and the Excel export library).
 
 ```powershell
-# from the project folder
-python -m http.server 5500 -d frontend
+# 1. Create and activate a virtual environment (first time only)
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2. Install the backend packages
+pip install -r backend\requirements.txt
+
+# 3. Start the server
+uvicorn backend.app.main:app --reload --port 8000
 ```
 
-Then open http://localhost:5500 in your browser.
+| Open | What it is |
+|---|---|
+| http://localhost:8000 | Qlarity web app |
+| http://localhost:8000/docs | API documentation (Swagger UI) |
+| http://localhost:8000/redoc | API documentation (ReDoc) |
 
 To start again with the sample data: **Settings → Reset demo data**.
 
@@ -27,13 +38,18 @@ To start again with the sample data: **Settings → Reset demo data**.
 
 ```
 qlarity/
+├── backend/
+│   ├── app/
+│   │   ├── __init__.py
+│   │   └── main.py             # FastAPI app: API routes + serves the frontend
+│   └── requirements.txt        # pinned Python dependencies
 ├── frontend/
-│   ├── index.html          # page structure
+│   ├── index.html              # page structure
 │   └── assets/
 │       ├── css/
-│       │   └── styles.css  # design system and layout
+│       │   └── styles.css      # design system and layout
 │       └── js/
-│           └── app.js      # UI logic, workflow gates, sample data
+│           └── app.js          # UI logic, workflow gates, sample data
 ├── .gitignore
 └── README.md
 ```
@@ -44,8 +60,8 @@ qlarity/
 |---|---|---|
 | 1 | Project setup and UI prototype | Done |
 | 2 | Split the frontend into HTML, CSS and JS files | Done |
-| 3 | FastAPI server that serves the frontend | Next |
-| 4 | SQLite database | |
+| 3 | FastAPI server that serves the frontend | Done |
+| 4 | SQLite database | Next |
 | 5 | Project API connected to the UI | |
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | |
 | 7 | Gemini connection with validated JSON output | |
