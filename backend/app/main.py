@@ -1,24 +1,36 @@
 """Qlarity API: entry point of the backend."""
 
-from pathlib import Path
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
+from sqlmodel import Session, text
 
-# Folder that holds index.html and assets/ (two levels up from this file, then frontend/)
-FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+from .core.config import FRONTEND_DIR
+from .db.session import get_session, init_db
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Runs once when the server starts: makes sure the database is ready."""
+    init_db()
+    yield
+
 
 app = FastAPI(
     title="Qlarity API",
     version="0.1.0",
     description="Clarity before testing: turns requirements into approved, traceable QA documents.",
+    lifespan=lifespan,
 )
 
 
-@app.get("/api/health", tags=["Health"], summary="Check that the API is running")
-def health() -> dict[str, str]:
-    """Returns ok when the server is up. Used to confirm the backend works."""
-    return {"status": "ok", "service": "qlarity-api", "version": app.version}
+@app.get("/api/health", tags=["Health"], summary="Check that the API and database are running")
+def health(session: Session = Depends(get_session)) -> dict[str, str]:
+    """Returns ok when the server is up and the database answers."""
+    session.exec(text("SELECT 1"))
+    return {"status": "ok", "service": "qlarity-api", "version": app.version, "database": "ok"}
 
 
 # Serve the web UI. Mounted last so /api routes and /docs are matched first.

@@ -1,0 +1,31 @@
+"""Project table: one row per QA project."""
+
+from datetime import date, datetime, timezone
+from enum import Enum
+
+from sqlmodel import Field, SQLModel
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ProjectStatus(str, Enum):
+    NOT_STARTED = "Not Started"
+    IN_PROGRESS = "In Progress"
+    ON_HOLD = "On Hold"
+    COMPLETED = "Completed"
+
+
+class Project(SQLModel, table=True):
+    __tablename__ = "projects"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(max_length=120, unique=True, index=True)
+    description: str = ""
+    client: str = ""
+    project_type: str = "Web application"
+    start_date: date | None = None
+    status: ProjectStatus = ProjectStatus.NOT_STARTED
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
