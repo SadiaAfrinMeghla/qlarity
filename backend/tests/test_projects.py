@@ -111,3 +111,58 @@ def test_duplicate_that_slips_past_the_check_is_409_not_500(client, monkeypatch)
     monkeypatch.setattr(service, "_check_name_free", lambda *a, **k: None)
     assert create(client).status_code == 409
     assert len(client.get("/api/projects").json()) == 1
+
+
+# ---------- Bugs found in the QA pass ----------
+
+@pytest.mark.parametrize("method", ["get", "patch", "delete"])
+def test_id_too_big_for_the_database_is_422_not_500(client, method):
+    """BUG-1: an id beyond SQLite's 64-bit range used to crash with 500."""
+    kwargs = {"json": {"status": "On Hold"}} if method == "patch" else {}
+    response = getattr(client, method)("/api/projects/99999999999999999999", **kwargs)
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("first, second", [("Ärger", "ärger"), ("ÉCOLE", "école"), ("Straße", "STRASSE")])
+def test_duplicate_names_ignore_case_beyond_a_to_z(client, first, second):
+    """BUG-2: SQLite lower() only folds A-Z, so non-English duplicates used to slip through."""
+    assert create(client, name=first).status_code == 201
+    assert create(client, name=second).status_code == 409
+
+
+def test_rename_to_non_english_duplicate_is_409(client):
+    create(client, name="Ärger")
+    create(client, name="Beta")
+    assert client.patch("/api/projects/2", json={"name": "ÄRGER"}).status_code == 409
+
+
+@pytest.mark.parametrize("name", ["\u200b", "\u200b \u200c", "\ufeff", "\u2060\u200d"])
+def test_invisible_only_name_is_422(client, name):
+    """BUG-3: a name made only of zero-width characters looked blank but was accepted."""
+    assert create(client, name=name).status_code == 422
+
+
+def test_invisible_characters_are_removed_from_a_real_name(client):
+    response = create(client, name="\u200bApex\u200b Checkout")
+    assert response.status_code == 201
+    assert response.json()["name"] == "Apex Checkout"
+
+
+def test_edit_that_changes_nothing_keeps_updated_at(client):
+    """BUG-4: PATCH {} (or re-saving unchanged values) used to move updated_at."""
+    before = create(client, description="Same").json()["updated_at"]
+    assert client.patch("/api/projects/1", json={}).json()["updated_at"] == before
+    same = {"name": "Apex Checkout", "description": "Same", "status": "Not Started"}
+    assert client.patch("/api/projects/1", json=same).json()["updated_at"] == before
+
+
+def test_edit_that_changes_something_moves_updated_at(client, monkeypatch):
+    # Pin the clock: on Windows two quick calls can return the same time, which made this test flaky.
+    from datetime import datetime, timezone
+
+    from backend.app.services import projects as service
+
+    create(client)
+    monkeypatch.setattr(service, "utc_now", lambda: datetime(2030, 1, 1, tzinfo=timezone.utc))
+    after = client.patch("/api/projects/1", json={"client": "Acme"}).json()["updated_at"]
+    assert after.startswith("2030-01-01")

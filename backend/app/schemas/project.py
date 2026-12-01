@@ -3,11 +3,24 @@
 from datetime import date, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator
 
 from ..models.project import ProjectStatus
 
-ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+# Invisible characters that str.strip() keeps: zero-width space/joiners, word joiner, BOM.
+_INVISIBLE = dict.fromkeys(map(ord, "​‌‍⁠﻿"))
+
+
+def _drop_invisible(value):
+    """Remove invisible characters, then trim, so a name can't look blank but still count as filled in."""
+    return value.translate(_INVISIBLE).strip() if isinstance(value, str) else value
+
+
+ProjectName = Annotated[
+    str,
+    BeforeValidator(_drop_invisible),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
+]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
 
 

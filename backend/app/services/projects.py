@@ -1,7 +1,7 @@
 """Business rules for projects. Routes call these; they never touch HTTP."""
 
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, func, select
+from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..schemas.project import ProjectCreate, ProjectUpdate
@@ -27,11 +27,12 @@ def get_project(session: Session, project_id: int) -> Project:
 
 
 def _check_name_free(session: Session, name: str, exclude_id: int | None = None) -> None:
-    query = select(Project).where(func.lower(Project.name) == name.lower())
-    if exclude_id is not None:
-        query = query.where(Project.id != exclude_id)
-    if session.exec(query).first() is not None:
-        raise ProjectNameTakenError(name)
+    # Compare in Python with casefold(): SQLite's lower() only folds A-Z, so "Ärger" and "ärger"
+    # would both be allowed. casefold() also handles cases like "Straße" == "STRASSE".
+    key = name.casefold()
+    for other_id, other_name in session.exec(select(Project.id, Project.name)):
+        if other_id != exclude_id and other_name.casefold() == key:
+            raise ProjectNameTakenError(name)
 
 
 def create_project(session: Session, data: ProjectCreate) -> Project:
@@ -55,8 +56,12 @@ def _commit_or_name_taken(session: Session, name: str) -> None:
 def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Project:
     project = get_project(session, project_id)
     changes = data.model_dump(exclude_unset=True)
-    if "name" in changes and changes["name"] is None:
-        changes.pop("name")
+    # Keep only fields whose value really differs, so an edit that changes nothing
+    # (e.g. {} or re-saving the form as-is) does not move updated_at.
+    changes = {k: v for k, v in changes.items() if v is not None or k == "start_date"}
+    changes = {k: v for k, v in changes.items() if getattr(project, k) != v}
+    if not changes:
+        return project
     if "name" in changes:
         _check_name_free(session, changes["name"], exclude_id=project_id)
     for field, value in changes.items():

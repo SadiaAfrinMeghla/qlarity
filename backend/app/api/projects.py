@@ -1,6 +1,8 @@
 """Project endpoints: /api/projects."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlmodel import Session
 
 from ..db.session import get_session
@@ -8,6 +10,9 @@ from ..schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from ..services import projects as service
 
 router = APIRouter(prefix="/api/projects", tags=["Projects"])
+
+# SQLite ids are 64-bit; a larger number would crash the database lookup (500), so reject it with 422.
+ProjectId = Annotated[int, Path(le=2**63 - 1, description="Project id")]
 
 NOT_FOUND = {404: {"description": "Project not found"}}
 NAME_TAKEN = {409: {"description": "A project with this name already exists"}}
@@ -37,7 +42,7 @@ def create_project(data: ProjectCreate, session: Session = Depends(get_session))
 
 
 @router.get("/{project_id}", response_model=ProjectRead, summary="Get one project", responses=NOT_FOUND)
-def get_project(project_id: int, session: Session = Depends(get_session)):
+def get_project(project_id: ProjectId, session: Session = Depends(get_session)):
     try:
         return service.get_project(session, project_id)
     except service.ProjectNotFoundError:
@@ -46,7 +51,7 @@ def get_project(project_id: int, session: Session = Depends(get_session)):
 
 @router.patch("/{project_id}", response_model=ProjectRead, summary="Edit a project",
               responses={**NOT_FOUND, **NAME_TAKEN})
-def update_project(project_id: int, data: ProjectUpdate, session: Session = Depends(get_session)):
+def update_project(project_id: ProjectId, data: ProjectUpdate, session: Session = Depends(get_session)):
     """Send only the fields that change."""
     try:
         return service.update_project(session, project_id, data)
@@ -58,7 +63,7 @@ def update_project(project_id: int, data: ProjectUpdate, session: Session = Depe
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT,
                summary="Delete a project", responses=NOT_FOUND)
-def delete_project(project_id: int, session: Session = Depends(get_session)):
+def delete_project(project_id: ProjectId, session: Session = Depends(get_session)):
     try:
         service.delete_project(session, project_id)
     except service.ProjectNotFoundError:

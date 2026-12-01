@@ -337,3 +337,11 @@ body.noicons .btn.only{width:auto;padding:0 10px}
 @media(max-width:1100px){.grid2,.grid2.eq{grid-template-columns:1fr}.docwrap{grid-template-columns:1fr}.docwrap>.md{border-right:0;border-bottom:1px solid var(--line)}.plan-s{grid-template-columns:1fr}.kpis[style*="--n:5"]{--n:3!important}}
 @media(max-width:900px){:root{--gut:20px}.app{--sw:72px}.app .grp h4,.app .nav span,.app .logo span,.app .me div,.app .nav .cnt{display:none}.app .nav{justify-content:center;padding:0}.app .logo{padding:0;justify-content:center}.app .me{padding:16px 0;justify-content:center}.steps{grid-template-columns:repeat(4,minmax(0,1fr));row-gap:18px}.st:nth-child(5)::before{display:none}.two{grid-template-columns:1fr}.kpis{--n:2!important}.prow{grid-template-columns:1fr auto}.prow>div:nth-child(2){grid-column:1 / -1;grid-row:2}}
 @media(max-width:560px){:root{--gut:16px;--cx:16px}.app{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;overflow-x:auto}.side .grp{display:flex;padding:6px}.side .grp h4{display:none}.me,.logo{display:none}.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.st::before{display:none}.qa{grid-template-columns:1fr}.search{flex:1 1 100%}}
+
+/* Long project names: shorten the project part of the breadcrumb with "…" instead of squeezing the page name and date */
+.crumb{flex:1;min-width:0}
+.crumb>*{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.crumb>:first-child,.crumb svg,.crumb b,.top-in .date{flex:none}
+
+/* Phones: the sidebar becomes a scrollable row; give each icon a full tap target instead of squeezing them all together */
+@media(max-width:560px){.side .grp{flex:none;gap:4px}.side .nav{flex:0 0 44px;width:44px;height:44px}}
