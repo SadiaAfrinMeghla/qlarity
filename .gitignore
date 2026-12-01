@@ -1,0 +1,24 @@
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Secrets (API keys live here later)
+.env
+
+# Local database files
+*.db
+*.sqlite3
+
+# Generated exports and uploads
+outputs/
+uploads/
+
+# Editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
