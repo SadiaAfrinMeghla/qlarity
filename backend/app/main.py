@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, text
 
+from .api import projects
 from .core.config import FRONTEND_DIR
 from .db.session import get_session, init_db
 
@@ -32,6 +33,8 @@ def health(session: Session = Depends(get_session)) -> dict[str, str]:
     session.exec(text("SELECT 1"))
     return {"status": "ok", "service": "qlarity-api", "version": app.version, "database": "ok"}
 
+
+app.include_router(projects.router)
 
 # Serve the web UI. Mounted last so /api routes and /docs are matched first.
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

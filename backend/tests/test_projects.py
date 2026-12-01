@@ -1,0 +1,103 @@
+"""Tests for the Project API (/api/projects)."""
+
+import pytest
+
+
+def create(api, **fields):
+    """Helper: create a project, with a default name."""
+    return api.post("/api/projects", json={"name": "Apex Checkout", **fields})
+
+
+def test_list_is_empty_at_start(client):
+    response = client.get("/api/projects")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_create_project(client):
+    response = create(client, description="Checkout flow QA")
+    assert response.status_code == 201
+    body = response.json()
+    assert body["id"] == 1
+    assert body["name"] == "Apex Checkout"
+    assert body["description"] == "Checkout flow QA"
+    assert body["status"] == "Not Started"
+
+
+def test_create_trims_the_name(client):
+    response = create(client, name="  Apex Checkout  ")
+    assert response.status_code == 201
+    assert response.json()["name"] == "Apex Checkout"
+
+
+def test_duplicate_name_is_409_ignoring_case(client):
+    create(client)
+    assert create(client).status_code == 409
+    assert create(client, name="apex checkout").status_code == 409
+
+
+def test_blank_name_is_422(client):
+    assert create(client, name="   ").status_code == 422
+
+
+def test_get_one_and_missing(client):
+    create(client)
+    assert client.get("/api/projects/1").status_code == 200
+    assert client.get("/api/projects/999").status_code == 404
+
+
+def test_edit_changes_only_the_fields_sent(client):
+    create(client, description="Original")
+    response = client.patch("/api/projects/1", json={"status": "In Progress"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "In Progress"
+    assert body["name"] == "Apex Checkout"
+    assert body["description"] == "Original"
+
+
+def test_edit_name_to_another_projects_name_is_409(client):
+    create(client)
+    create(client, name="Beta App")
+    response = client.patch("/api/projects/2", json={"name": "APEX CHECKOUT"})
+    assert response.status_code == 409
+
+
+def test_edit_keeping_own_name_is_allowed(client):
+    create(client)
+    response = client.patch("/api/projects/1", json={"name": "Apex Checkout"})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "field", ["name", "status", "description", "client", "project_type"]
+)
+def test_null_on_required_fields_is_422_not_500(client, field):
+    create(client)
+    response = client.patch("/api/projects/1", json={field: None})
+    assert response.status_code == 422
+
+
+def test_text_fields_are_cleared_with_empty_string(client):
+    create(client, description="Something")
+    response = client.patch("/api/projects/1", json={"description": ""})
+    assert response.status_code == 200
+    assert response.json()["description"] == ""
+
+
+def test_start_date_can_be_cleared_with_null(client):
+    create(client, start_date="2026-01-15")
+    response = client.patch("/api/projects/1", json={"start_date": None})
+    assert response.status_code == 200
+    assert response.json()["start_date"] is None
+
+
+def test_edit_missing_project_is_404(client):
+    assert client.patch("/api/projects/999", json={"status": "On Hold"}).status_code == 404
+
+
+def test_delete_then_gone(client):
+    create(client)
+    assert client.delete("/api/projects/1").status_code == 204
+    assert client.get("/api/projects/1").status_code == 404
+    assert client.delete("/api/projects/1").status_code == 404

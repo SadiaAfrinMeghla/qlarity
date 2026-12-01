@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 4: SQLite database.** The backend creates a local database with its first table (`projects`) on startup. The UI still runs on sample data in the browser; it connects to the API in chunk 5.
+**Chunk 5A: Project API (create, list, edit, delete) with automated tests.**
 
 ## Run it locally
 
@@ -68,7 +68,8 @@ qlarity/
 | 2 | Split the frontend into HTML, CSS and JS files | Done |
 | 3 | FastAPI server that serves the frontend | Done |
 | 4 | SQLite database | Done |
-| 5 | Project API connected to the UI | Next |
+| 5A | Project API | Done |
+| 5B | Connect the UI to the API | Next |
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | |
 | 7 | Gemini connection with validated JSON output | |
 | 8 | Requirement Analysis Agent | |
@@ -90,3 +91,31 @@ qlarity/
 | Database access | SQLModel (SQLAlchemy + Pydantic) |
 | AI model | Google Gemini (free tier) |
 | Exports | Markdown, Excel |
+
+## API
+
+With the server running, open the interactive docs:
+
+- Swagger UI: http://localhost:8000/docs
+- ReDoc: http://localhost:8000/redoc
+
+### Projects
+
+| Method | URL | Description |
+|---|---|---|
+| GET | `/api/projects` | List all projects |
+| POST | `/api/projects` | Create a project (201) |
+| GET | `/api/projects/{id}` | Get one project |
+| PATCH | `/api/projects/{id}` | Edit a project (send only changed fields) |
+| DELETE | `/api/projects/{id}` | Delete a project (204) |
+
+Project names are unique, ignoring case. A duplicate returns 409, a missing project returns 404, and invalid data returns 422.
+
+## Tests
+
+From the project root, with the virtual environment active:
+
+```powershell
+pip install -r backend/requirements.txt
+pytest -q
+```

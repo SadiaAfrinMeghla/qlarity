@@ -1,0 +1,56 @@
+"""Shapes of project data going in and out of the API."""
+
+from datetime import date, datetime
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from ..models.project import ProjectStatus
+
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+
+
+class ProjectCreate(BaseModel):
+    """Fields accepted when creating a project. Only the name is required."""
+
+    name: ProjectName = Field(examples=["Apex Checkout"])
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+    client: ShortText = ""
+    project_type: ShortText = "Web application"
+    start_date: date | None = None
+    status: ProjectStatus = ProjectStatus.NOT_STARTED
+
+
+class ProjectUpdate(BaseModel):
+    """Fields accepted when editing a project. Send only what changes."""
+
+    name: ProjectName | None = None
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    client: ShortText | None = None
+    project_type: ShortText | None = None
+    start_date: date | None = None
+    status: ProjectStatus | None = None
+
+    @field_validator("name", "status", "description", "client", "project_type")
+    @classmethod
+    def _not_null(cls, value):
+        if value is None:
+            raise ValueError("This field cannot be null. Leave it out to keep the current value.")
+        return value
+
+
+class ProjectRead(BaseModel):
+    """A project as the API returns it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str
+    client: str
+    project_type: str
+    start_date: date | None
+    status: ProjectStatus
+    created_at: datetime
+    updated_at: datetime

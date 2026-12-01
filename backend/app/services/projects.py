@@ -1,0 +1,64 @@
+"""Business rules for projects. Routes call these; they never touch HTTP."""
+
+from sqlmodel import Session, func, select
+
+from ..models.project import Project, utc_now
+from ..schemas.project import ProjectCreate, ProjectUpdate
+
+
+class ProjectNotFoundError(Exception):
+    """No project has this id."""
+
+
+class ProjectNameTakenError(Exception):
+    """Another project already uses this name (case-insensitive)."""
+
+
+def list_projects(session: Session) -> list[Project]:
+    return list(session.exec(select(Project).order_by(Project.id)))
+
+
+def get_project(session: Session, project_id: int) -> Project:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+    return project
+
+
+def _check_name_free(session: Session, name: str, exclude_id: int | None = None) -> None:
+    query = select(Project).where(func.lower(Project.name) == name.lower())
+    if exclude_id is not None:
+        query = query.where(Project.id != exclude_id)
+    if session.exec(query).first() is not None:
+        raise ProjectNameTakenError(name)
+
+
+def create_project(session: Session, data: ProjectCreate) -> Project:
+    _check_name_free(session, data.name)
+    project = Project(**data.model_dump())
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    return project
+
+
+def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Project:
+    project = get_project(session, project_id)
+    changes = data.model_dump(exclude_unset=True)
+    if "name" in changes and changes["name"] is None:
+        changes.pop("name")
+    if "name" in changes:
+        _check_name_free(session, changes["name"], exclude_id=project_id)
+    for field, value in changes.items():
+        setattr(project, field, value)
+    project.updated_at = utc_now()
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    return project
+
+
+def delete_project(session: Session, project_id: int) -> None:
+    project = get_project(session, project_id)
+    session.delete(project)
+    session.commit()
