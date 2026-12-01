@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 1: UI prototype.** The full interface runs in the browser with sample data. The AI agents are simulated; no model is called yet.
+**Chunk 2: UI prototype with separate HTML, CSS and JS.** The full interface runs in the browser with sample data. The AI agents are simulated; no model is called yet.
 
 ## Run it locally
 
@@ -28,7 +28,12 @@ To start again with the sample data: **Settings → Reset demo data**.
 ```
 qlarity/
 ├── frontend/
-│   └── index.html      # UI prototype (HTML, CSS and JavaScript in one file for now)
+│   ├── index.html          # page structure
+│   └── assets/
+│       ├── css/
+│       │   └── styles.css  # design system and layout
+│       └── js/
+│           └── app.js      # UI logic, workflow gates, sample data
 ├── .gitignore
 └── README.md
 ```
@@ -38,8 +43,8 @@ qlarity/
 | # | Chunk | Status |
 |---|---|---|
 | 1 | Project setup and UI prototype | Done |
-| 2 | Split the frontend into HTML, CSS and JS files | Next |
-| 3 | FastAPI server that serves the frontend | |
+| 2 | Split the frontend into HTML, CSS and JS files | Done |
+| 3 | FastAPI server that serves the frontend | Next |
 | 4 | SQLite database | |
 | 5 | Project API connected to the UI | |
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | |
