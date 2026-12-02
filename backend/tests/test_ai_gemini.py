@@ -205,3 +205,26 @@ def test_blocked_answer_says_so(payload):
 def test_normal_finish_reason_is_fine():
     payload = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"summary": "ok"}'}]}}]}
     assert gemini(answer(payload)).generate_json("x", "y", SCHEMA) == {"summary": "ok"}
+
+
+def quota_error(quota_id, delay=None):
+    details = [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": quota_id}]}]
+    if delay is not None:
+        details.append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay})
+    return {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": details}}
+
+
+@pytest.mark.parametrize(
+    "payload, retry_after, message",
+    [
+        (quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "37s"), 37.0, "per-minute"),
+        (quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "12.5s"), 12.5, "per-minute"),
+        (quota_error("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "37s"), None, "daily quota"),
+        (quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier"), None, "used up for now"),
+        ({"error": {}}, None, "used up for now"),
+    ],
+)
+def test_rate_limit_says_whether_waiting_helps(payload, retry_after, message):
+    with pytest.raises(base.AIRateLimitError, match=message) as caught:
+        gemini(answer(payload, 429)).generate_json("x", "y", SCHEMA)
+    assert caught.value.retry_after == retry_after

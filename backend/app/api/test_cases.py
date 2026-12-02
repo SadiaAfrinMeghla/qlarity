@@ -1,0 +1,144 @@
+"""Test case endpoints: /api/projects/{project_id}/test-cases."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, status
+from sqlmodel import Session
+
+from ..ai import base
+from ..ai.factory import get_provider
+from ..db.session import get_session
+from ..schemas.test_case import ResultIn, TestCaseIn, TestCaseSetRead, TestCaseUpdate, TestCaseVersionRead
+from ..services import test_cases as service
+from ..services.projects import ProjectNotFoundError
+from .ai import ai_error
+
+router = APIRouter(prefix="/api/projects/{project_id}/test-cases", tags=["Test cases"])
+
+DbId = Annotated[int, Path(ge=1, le=2**63 - 1)]  # SQLite's largest id
+Code = Annotated[str, Path(max_length=20)]
+NOT_FOUND = {404: {"description": "Project, test case set or test case not found"}}
+BLOCKED = {409: {"description": "Not allowed right now; the message says why"}}
+INVALID = {422: {"description": "Invalid data, or an unknown scenario code"}}
+AI_ERRORS = {
+    429: {"description": "AI quota used up"},
+    502: {"description": "AI rejected the key or gave a bad answer"},
+    503: {"description": "AI not configured, busy or unreachable"},
+}
+NOT_FOUND_ERRORS = (ProjectNotFoundError, service.TestCaseSetNotFoundError, service.TestCaseNotFoundError)
+
+
+def _http(error: Exception) -> HTTPException:
+    """Turn a service error into the right HTTP error. Messages are already safe to show."""
+    if isinstance(error, ProjectNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    if isinstance(error, service.TestCaseSetNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail="This project has no test cases yet.")
+    if isinstance(error, service.TestCaseNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"Test case {error} not found.")
+    if isinstance(error, service.TestCaseInvalidError):
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
+    return HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+
+
+@router.post(
+    "",
+    response_model=TestCaseSetRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate test cases with the AI",
+    responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
+)
+def generate(project_id: DbId, session: Session = Depends(get_session)):
+    """Needs approved, up-to-date test scenarios. Uses one AI request per 8 scenarios. Each run makes a new version."""
+    try:
+        service.check_ready(session, project_id)  # a missing project or a gate is reported before the AI is loaded
+        provider = get_provider()
+        return service.describe(session, service.generate(session, project_id, provider))
+    except (ProjectNotFoundError, service.TestCaseBlockedError) as error:
+        raise _http(error)
+    except base.AIError as error:
+        raise ai_error(error)
+
+
+@router.get("", response_model=TestCaseSetRead, summary="Get the current test cases", responses=NOT_FOUND)
+def current(project_id: DbId, session: Session = Depends(get_session)):
+    """Each scenario link is checked against today's scenarios; `review_reasons` says what changed."""
+    try:
+        return service.describe(session, service.latest_set(session, project_id))
+    except NOT_FOUND_ERRORS as error:
+        raise _http(error)
+
+
+@router.get("/versions", response_model=list[TestCaseVersionRead], summary="List every version", responses=NOT_FOUND)
+def versions(project_id: DbId, session: Session = Depends(get_session)):
+    try:
+        return service.versions(session, project_id)
+    except ProjectNotFoundError as error:
+        raise _http(error)
+
+
+@router.post(
+    "/items",
+    response_model=TestCaseSetRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a test case by hand",
+    responses={**NOT_FOUND, **INVALID},
+)
+def add(project_id: DbId, data: TestCaseIn, session: Session = Depends(get_session)):
+    """Gets the next TC code. Editing an approved set keeps it and saves the change as a new draft version."""
+    try:
+        return service.describe(session, service.add_case(session, project_id, data.model_dump()))
+    except (*NOT_FOUND_ERRORS, service.TestCaseInvalidError) as error:
+        raise _http(error)
+
+
+@router.patch(
+    "/items/{code}", response_model=TestCaseSetRead, summary="Edit a test case", responses={**NOT_FOUND, **INVALID}
+)
+def update(project_id: DbId, code: Code, data: TestCaseUpdate, session: Session = Depends(get_session)):
+    """Send only the design fields that change. Re-saving `scenario_code` refreshes its snapshot."""
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
+    try:
+        return service.describe(session, service.update_case(session, project_id, code, changes))
+    except (*NOT_FOUND_ERRORS, service.TestCaseInvalidError) as error:
+        raise _http(error)
+
+
+@router.delete("/items/{code}", response_model=TestCaseSetRead, summary="Delete a test case", responses=NOT_FOUND)
+def delete(project_id: DbId, code: Code, session: Session = Depends(get_session)):
+    try:
+        return service.describe(session, service.delete_case(session, project_id, code))
+    except NOT_FOUND_ERRORS as error:
+        raise _http(error)
+
+
+@router.put("/items/{code}/result", response_model=TestCaseSetRead, summary="Record a test result", responses=NOT_FOUND)
+def record_result(project_id: DbId, code: Code, data: ResultIn, session: Session = Depends(get_session)):
+    """Saved on the current version in place: it never makes a new version or clears the approval."""
+    try:
+        return service.describe(session, service.record_result(session, project_id, code, data.model_dump()))
+    except NOT_FOUND_ERRORS as error:
+        raise _http(error)
+
+
+@router.post(
+    "/review", response_model=TestCaseSetRead, summary="Mark the test cases as reviewed after a change",
+    responses={**NOT_FOUND, **BLOCKED},
+)  # fmt: skip
+def mark_reviewed(project_id: DbId, session: Session = Depends(get_session)):
+    """Confirms the cases still hold for the current scenarios. Every scenario link must be OK first."""
+    try:
+        return service.describe(session, service.mark_reviewed(session, project_id))
+    except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
+        raise _http(error)
+
+
+@router.post(
+    "/approval", response_model=TestCaseSetRead, summary="Approve the current test cases",
+    responses={**NOT_FOUND, **BLOCKED},
+)  # fmt: skip
+def approve(project_id: DbId, session: Session = Depends(get_session)):
+    try:
+        return service.describe(session, service.approve(session, project_id))
+    except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
+        raise _http(error)

@@ -69,6 +69,15 @@ window.api = (() => {
     deleteScenario: (projectId, code) => request("DELETE", `/projects/${projectId}/scenarios/items/${code}`),
     reviewScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/review`),
     approveScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/approval`),
+    testCaseVersions: (projectId) => request("GET", `/projects/${projectId}/test-cases/versions`),
+    getTestCases: (projectId) => request("GET", `/projects/${projectId}/test-cases`),
+    generateTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases`),
+    addTestCase: (projectId, data) => request("POST", `/projects/${projectId}/test-cases/items`, data),
+    updateTestCase: (projectId, code, data) => request("PATCH", `/projects/${projectId}/test-cases/items/${code}`, data),
+    deleteTestCase: (projectId, code) => request("DELETE", `/projects/${projectId}/test-cases/items/${code}`),
+    recordResult: (projectId, code, data) => request("PUT", `/projects/${projectId}/test-cases/items/${code}/result`, data),
+    reviewTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases/review`),
+    approveTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases/approval`),
     questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);

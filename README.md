@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 11: the Test Scenario Agent drafts scenarios from the approved requirements and QA plan, each linked to its requirements.**
+**Chunk 12: the Test Case Agent drafts step-by-step test cases from the approved scenarios, and testers record results without changing the approved version.**
 
 ## Run it locally
 
@@ -32,7 +32,7 @@ uvicorn backend.app.main:app --reload --port 8000
 | http://localhost:8000/docs | API documentation (Swagger UI) |
 | http://localhost:8000/redoc | API documentation (ReDoc) |
 
-Project details are stored in the SQLite database at `data/qlarity.db`. Files, documents and test cases are still kept in the browser's local storage until later chunks move them to the database.
+Projects, files, requirements, clarifications, the QA plan, test scenarios and test cases are stored in the SQLite database at `data/qlarity.db`. The RTM and the document version history are still kept in the browser's local storage until chunks 13 and 14 move them to the server.
 
 ## Project structure
 
@@ -76,8 +76,8 @@ qlarity/
 | 9 | Clarifications and approval on the server | Done |
 | 10 | QA Planning Agent | Done |
 | 11 | Test Scenario Agent | Done |
-| 12 | Test Case Generation Agent | Next |
-| 13 | RTM and Markdown/Excel export | |
+| 12 | Test Case Generation Agent | Done |
+| 13 | RTM and Markdown/Excel export | Next |
 | 14 | Version history and change impact (Needs Review) | |
 | 15 | Tests, screenshots and documentation | |
 
@@ -207,6 +207,37 @@ When the requirements or the plan are approved again, the set needs review: each
 saved before **Mark as reviewed** works, and the set cannot be approved until then. If nothing changed, the review
 is refused.
 
+### Test cases
+
+All under `/api/projects/{id}/test-cases`:
+
+| Method | URL | Description |
+|---|---|---|
+| POST | `` | Generate test cases with the AI (201). Refused (409) until the test scenarios are approved and up to date |
+| GET | `` | The current set, including `needs_review`, `review_reasons`, `uncovered` and `results` |
+| GET | `/versions` | Every version, newest first (an empty list if there are none yet) |
+| POST | `/items` | Add a test case by hand (201) |
+| PATCH | `/items/{code}` | Edit a test case's design. A draft changes in place; editing an approved set saves a new draft version |
+| DELETE | `/items/{code}` | Delete a test case |
+| PUT | `/items/{code}/result` | Record a result: status, actual result, bug ticket and comment |
+| POST | `/review` | Mark the test cases as reviewed after the scenarios changed |
+| POST | `/approval` | Approve the current set |
+
+The AI gets the scenarios in batches of 8, one request per batch, with only the requirements, clarification
+answers and plan sections each batch needs, so large projects stay inside the AI's output limit. The run is all or
+nothing: if any request fails, nothing is saved. The server assigns the codes (TC-001 ...), numbers the steps, and
+takes each case's scenario title and requirement codes from the database, never from the AI.
+
+A test case has two kinds of fields. Its **design** (title, preconditions, test data, steps, expected result,
+priority, automation) is versioned like the scenarios. Its **result** (Not tested, Passed, Passed with notes,
+Partial passed, Failed or Blocked, with the actual result, bug ticket and comment) is not: recording a result
+never makes a new version or clears the approval, and new versions carry the results over. `results` counts the
+cases in each status.
+
+Each case links to one scenario and keeps a snapshot of that scenario's title and requirement codes. When the
+scenarios change and are approved again, the test cases need review: each changed link must be re-saved before
+**Mark as reviewed** works, and the set cannot be approved until then.
+
 ## Development
 
 Install the app plus the developer tools (pytest, ruff):
@@ -257,7 +288,9 @@ The first provider is Google Gemini (free tier).
    - `POST /api/ai/test` makes one small real call.
 
 If Google is busy, Qlarity retries twice (after 2 and 5 seconds) before showing an error.
-A used-up quota (429) is not retried.
+A used-up quota (429) is not retried, with one exception: while generating test cases in batches, a per-minute
+limit that Google says resets within a minute is waited out once, so the requests already made are not wasted.
+A daily quota is never waited for.
 
 **Keep your key private.** `.env` is ignored by Git. Never put the key in any other file, chat or screenshot.
 

@@ -1,0 +1,110 @@
+"""What the test case API accepts and returns."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, StringConstraints
+
+from ..models.scenario import Priority
+from ..models.test_case import Automation, ExecutionStatus
+from ..models.test_plan import PlanStatus
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
+Required = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
+Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+
+
+class TestCaseIn(BaseModel):
+    __test__ = False  # its name starts with "Test", so tell pytest it is not a test class
+
+    scenario_code: Code
+    title: Title
+    preconditions: Text = ""
+    test_data: Text = ""
+    steps: Required  # numbered lines: "1. ...\n2. ..."
+    expected_result: Required
+    priority: Priority = Priority.MEDIUM
+    automation: Automation = Automation.NO
+
+
+class TestCaseUpdate(BaseModel):
+    """Send only the design fields that change. Results have their own endpoint."""
+
+    __test__ = False
+
+    scenario_code: Code | None = None
+    title: Title | None = None
+    preconditions: Text | None = None
+    test_data: Text | None = None
+    steps: Required | None = None
+    expected_result: Required | None = None
+    priority: Priority | None = None
+    automation: Automation | None = None
+
+
+class ResultIn(BaseModel):
+    """A tester's result. It never changes the version or the approval."""
+
+    status: ExecutionStatus
+    actual_result: Text = ""
+    bug_ticket: Short = ""
+    comment: Text = ""
+
+
+class ScenarioLinkRead(BaseModel):
+    code: str
+    title: str  # the scenario's title when the link was made
+    requirement_codes: list[str]  # the scenario's requirement codes when the link was made
+    state: Literal["ok", "changed", "missing"]  # compared with today's scenarios
+    current_title: str
+    current_requirement_codes: list[str]
+
+
+class TestCaseRead(BaseModel):
+    __test__ = False
+
+    code: str
+    scenario: ScenarioLinkRead
+    requirement_codes: list[str]
+    title: str
+    preconditions: str
+    test_data: str
+    steps: str
+    expected_result: str
+    priority: Priority
+    automation: Automation
+    actual_result: str
+    execution_status: ExecutionStatus
+    bug_ticket: str
+    comment: str
+    executed_at: datetime | None
+
+
+class TestCaseSetRead(BaseModel):
+    __test__ = False
+
+    id: int
+    version: int
+    status: PlanStatus
+    warnings: list[str]
+    provider: str
+    model: str
+    created_at: datetime
+    approved_at: datetime | None
+    needs_review: bool
+    review_reasons: list[str]  # plain sentences saying what changed
+    uncovered: list[str]  # scenario codes with no test case
+    results: dict[str, int]  # how many cases have each execution status, every status listed
+    test_cases: list[TestCaseRead]
+
+
+class TestCaseVersionRead(BaseModel):
+    __test__ = False
+
+    version: int
+    status: PlanStatus
+    provider: str
+    created_at: datetime
+    approved_at: datetime | None

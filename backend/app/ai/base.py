@@ -17,7 +17,15 @@ class AIAuthError(AIError):
 
 
 class AIRateLimitError(AIError):
-    """Too many requests, or the free quota is used up."""
+    """Too many requests, or the free quota is used up.
+
+    retry_after is set only when the provider says the limit resets soon (a per-minute limit): the number of
+    seconds to wait before one more try is worth making. None means waiting will not help today.
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class AIUnavailableError(AIError):

@@ -1,6 +1,7 @@
 """Gemini adapter: calls Google's Gemini REST API and returns JSON."""
 
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -88,7 +89,7 @@ class GeminiProvider(AIProvider):
                 f'Gemini has no model called "{self.model}". Check GEMINI_MODEL in the .env file.'
             )
         if code == 429:
-            raise AIRateLimitError("The Gemini free quota is used up for now. Wait a minute, or try again tomorrow.")
+            raise _rate_limit_error(response)
         if code >= 500:
             raise AIUnavailableError("Gemini is busy or having problems right now. Try again in a few minutes.")
         detail = self._safe_message(response)
@@ -135,6 +136,25 @@ def _check_finished(data: Any) -> None:
         raise AIBadResponseError(
             f"Gemini refused to answer this content ({blocked or finish}). Check the text, or try a different model."
         )
+
+
+def _rate_limit_error(response: httpx.Response) -> AIRateLimitError:
+    """Tell a per-minute limit (worth waiting for) from a daily quota (not worth waiting for)."""
+    try:
+        details = response.json()["error"].get("details", [])
+        quota_ids = [str(v.get("quotaId", "")) for d in details for v in d.get("violations", []) if isinstance(v, dict)]
+        delay = next((str(d["retryDelay"]) for d in details if "retryDelay" in d), "")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        quota_ids, delay = [], ""
+    if any("PerDay" in quota_id for quota_id in quota_ids):
+        return AIRateLimitError("The Gemini free daily quota is used up. Try again tomorrow, or use another model.")
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)s", delay)
+    if not match:
+        return AIRateLimitError("The Gemini free quota is used up for now. Wait a minute, or try again tomorrow.")
+    return AIRateLimitError(
+        "Gemini's per-minute request limit was reached. Wait a minute and try again.",
+        retry_after=float(match.group(1)),
+    )
 
 
 def _google_reason(response: httpx.Response) -> str:

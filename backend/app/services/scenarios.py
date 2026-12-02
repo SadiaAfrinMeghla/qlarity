@@ -311,7 +311,9 @@ def _answered(session: Session, project_id: int) -> list[Question]:
 
 
 def _scenarios(session: Session, set_id: int) -> list[Scenario]:
-    return list(session.exec(select(Scenario).where(Scenario.set_id == set_id).order_by(Scenario.code)).all())
+    """In number order: TS-999 before TS-1000 (plain text order would put TS-1000 first)."""
+    query = select(Scenario).where(Scenario.set_id == set_id)
+    return list(session.exec(query.order_by(func.length(Scenario.code), Scenario.code)).all())
 
 
 def _links(session: Session, scenario_id: int) -> list[ScenarioRequirement]:
