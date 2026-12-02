@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 5A: Project API (create, list, edit, delete) with automated tests.**
+**Chunk 6: requirement files (PDF, DOCX, TXT) are uploaded to the server and their text is extracted.**
 
 ## Run it locally
 
@@ -69,9 +69,9 @@ qlarity/
 | 3 | FastAPI server that serves the frontend | Done |
 | 4 | SQLite database | Done |
 | 5A | Project API | Done |
-| 5B | Connect the UI to the API | Next |
-| 6 | File upload and text extraction (TXT, DOCX, PDF) | |
-| 7 | Gemini connection with validated JSON output | |
+| 5B | Connect the UI to the API | Done |
+| 6 | File upload and text extraction (TXT, DOCX, PDF) | Done |
+| 7 | Gemini connection with validated JSON output | Next |
 | 8 | Requirement Analysis Agent | |
 | 9 | Clarifications and approval on the server | |
 | 10 | QA Planning Agent | |
@@ -110,6 +110,21 @@ With the server running, open the interactive docs:
 | DELETE | `/api/projects/{id}` | Delete a project (204) |
 
 Project names are unique, ignoring case. A duplicate returns 409, a missing project returns 404, and invalid data returns 422.
+
+### Requirement files
+
+| Method | URL | Description |
+|---|---|---|
+| GET | `/api/projects/{id}/files` | List a project's files |
+| POST | `/api/projects/{id}/files` | Upload a PDF, DOCX or TXT file, up to 20 MB (201) |
+| GET | `/api/projects/{id}/files/{file_id}/text` | Get the text read from a file |
+| DELETE | `/api/projects/{id}/files/{file_id}` | Delete a file (204) |
+
+Uploading a file with the same name replaces the old one. Each file gets a status:
+**Ready** (text found), **No text found** (for example, a scanned PDF) or **Failed** (damaged or password protected).
+Wrong type returns 415, over 20 MB returns 413, and an empty or mislabelled file returns 422.
+
+Uploaded files are stored in `data/uploads/<project id>/`, which Git ignores.
 
 ## Tests
 

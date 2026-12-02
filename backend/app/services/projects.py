@@ -5,6 +5,7 @@ from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..schemas.project import ProjectCreate, ProjectUpdate
+from . import uploads
 
 
 class ProjectNotFoundError(Exception):
@@ -77,3 +78,4 @@ def delete_project(session: Session, project_id: int) -> None:
     project = get_project(session, project_id)
     session.delete(project)
     session.commit()
+    uploads.delete_project_folder(project_id)  # the rows are removed by the database cascade

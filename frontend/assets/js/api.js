@@ -5,10 +5,11 @@ window.api = (() => {
   async function request(method, path, body) {
     let response;
     try {
+      const isForm = body instanceof FormData; // file uploads are sent as a form, not JSON
       response = await fetch(BASE + path, {
         method,
-        headers: body ? { "Content-Type": "application/json" } : {},
-        body: body ? JSON.stringify(body) : undefined,
+        headers: body && !isForm ? { "Content-Type": "application/json" } : {},
+        body: isForm ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
       throw new Error("Cannot reach the server. Is it running?");
@@ -35,5 +36,13 @@ window.api = (() => {
     createProject: (data) => request("POST", "/projects", data),
     updateProject: (id, data) => request("PATCH", `/projects/${id}`, data),
     deleteProject: (id) => request("DELETE", `/projects/${id}`),
+    listFiles: (projectId) => request("GET", `/projects/${projectId}/files`),
+    uploadFile: (projectId, file) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request("POST", `/projects/${projectId}/files`, form);
+    },
+    deleteFile: (projectId, fileId) => request("DELETE", `/projects/${projectId}/files/${fileId}`),
+    fileText: (projectId, fileId) => request("GET", `/projects/${projectId}/files/${fileId}/text`),
   };
 })();

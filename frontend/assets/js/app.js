@@ -20,7 +20,7 @@ const TABS=[['overview','Overview','layout-dashboard'],['requirements','Requirem
 const BADGE={Approved:'ok',Passed:'ok',Completed:'ok',Covered:'ok',Answered:'ok',Confirmed:'ok',Ready:'ok',Success:'ok','Passed with notes':'ok','Fully covered':'ok',
  Failed:'bad','Not Covered':'bad',Blocked:'warn','Needs Review':'warn','Needs clarification':'warn',Vague:'warn','Partially Covered':'warn','Partial passed':'warn',Open:'warn',High:'bad',
  'In Progress':'prog',Draft:'pend','Not Started':'pend','Not tested':'pend',Superseded:'pend','On Hold':'pend',Medium:'warn',Low:'pend',Positive:'ok',Negative:'bad',Boundary:'prog','Edge Case':'rev',
- 'In Review':'rev',Functional:'prog','Non-functional':'rev',Assumption:'rev','Rule-based':'pend',AI:'ai',Yes:'ok',No:'pend',Candidate:'prog'};
+ 'In Review':'rev',Functional:'prog','Non-functional':'rev',Assumption:'rev','Rule-based':'pend',AI:'ai',Yes:'ok',No:'pend',Candidate:'prog','No text found':'warn'};
 const kpi=(label,val,icon,o={})=>`<div class="card kpi"><span class="ki ${o.tone||''}">${ic(icon)}</span><b class="mono"${o.red?' style="color:var(--bad)"':''}>${val}</b><span class="kl" title="${label}">${label}</span>${o.extra||''}</div>`;
 const badge=t=>`<span class="badge b-${BADGE[t]||'pend'}">${esc(t)}</span>`;
 
@@ -118,6 +118,9 @@ const mkProject=o=>Object.assign({id:uid(),name:'',desc:'',client:'',type:'Web a
 /* UI project <-> API project */
 const toApi=o=>({name:o.name,description:o.desc,client:o.client,project_type:o.type,start_date:o.start||null,status:o.status});
 const fromApi=r=>({id:r.id,name:r.name,desc:r.description,client:r.client,type:r.project_type,start:r.start_date||'',status:r.status,srvStatus:r.status,created:r.created_at,updated:r.updated_at});
+const fmtSize=b=>{const kb=b/1024;return kb>1024?(kb/1024).toFixed(1)+' MB':Math.max(1,Math.round(kb))+' KB'};
+const fileFromApi=f=>({id:f.id,name:f.filename,type:f.file_type,date:f.created_at,status:f.status,size:fmtSize(f.size_bytes)});
+const hasReqText=p=>p.files.some(f=>f.status==='Ready')||!!p.pasted.trim();
 /* The workflow changes a project's status in the browser (e.g. Not Started -> In Progress).
    Send any such change to the server so it survives a reload. */
 function syncStatuses(){S.projects.forEach(p=>{if(p.srvStatus===undefined||p.status===p.srvStatus)return;const s=p.status;p.srvStatus=s;
@@ -243,7 +246,7 @@ function load(){try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1&&
 
 /* ---------- gates ---------- */
 function gate(p,k){
-  if(k==='analyze')return p.files.length||p.pasted.trim()?'':'Upload a requirement file or paste requirement text first.';
+  if(k==='analyze')return hasReqText(p)?'':'Upload a readable requirement file or paste requirement text first.';
   if(k==='approveReq'){if(!p.analysis)return 'Run Requirement Analysis first.';if(p.reqApproved)return 'Requirements are already approved.';const o=openQ(p);return o?`${o} clarification question${o>1?'s are':' is'} still open. Answer every question before approving requirements.`:''}
   if(k==='plan')return p.reqApproved?'':'QA Planning requires approved requirements. Answer all clarifications and approve requirements first.';
   if(k==='scen')return st(p,'plan')==='Approved'?'':'Test Scenario generation requires an approved QA Test Plan.';
@@ -256,7 +259,7 @@ const UP={plan:p=>p.reqApproved?'':'Approve the requirements again first.',scen:
 const approveGate=(p,k)=>{const s=st(p,k),u=UP[k]&&UP[k](p);if(u&&s==='In Review')return u;return s==='In Review'?'':s==='Approved'?'This version is already approved.':'Send for review first. Documents move Draft → In Review → Approved.'};
 function steps(p){
   const ds=k=>p.nr[k]?'Needs Review':st(p,k)==='Approved'?'Completed':cur(p,k)?'In Progress':'Not Started';
-  return [['Upload Requirements',p.files.length||p.pasted.trim()?'Completed':'Not Started','requirements'],
+  return [['Upload Requirements',hasReqText(p)?'Completed':'Not Started','requirements'],
    ['Analyze',U.busy&&U.busy.pid===p.id&&U.busy.k==='analyze'?'In Progress':p.analysis?'Completed':'Not Started','requirements'],
    ['Clarify',p.reqApproved?'Completed':p.analysis?'In Progress':'Not Started','clarify'],
    ['QA Plan',ds('plan'),'plan'],['Test Scenarios',ds('scen'),'scen'],['Test Cases',ds('tc'),'tc'],
@@ -265,7 +268,7 @@ function steps(p){
 const progress=p=>Math.round(steps(p).filter(s=>s[1]==='Completed').length/7*100);
 function nextStep(p){
   const N=(tab,msg,act)=>({tab,msg,act});
-  if(!p.files.length&&!p.pasted.trim())return N('requirements','Add the requirement documents',{a:'tab',x:'requirements',l:'Upload requirements',icon:'upload'});
+  if(!hasReqText(p))return N('requirements','Add the requirement documents',{a:'tab',x:'requirements',l:'Upload requirements',icon:'upload'});
   if(!p.analysis)return N('requirements','Analyze the requirements',{a:'run',x:'analyze',l:'Analyze Requirements',cls:'ai',icon:'sparkles'});
   if(!p.reqApproved){const o=openQ(p);return o?N('clarify',`Answer ${o} clarification question${o>1?'s':''}`,{a:'tab',x:'clarify',l:'Answer questions',icon:'message-circle-question'}):N('clarify','Approve the requirements',{a:'approveReq',l:'Approve requirements',cls:'ok',icon:'badge-check'})}
   for(const [k,l,g] of [['plan','QA Test Plan','plan'],['scen','Test Scenarios','scen'],['tc','Test Cases','tc']]){
@@ -487,7 +490,7 @@ T.overview=p=>{
 T.requirements=p=>{
   const a=p.analysis;
   const up=`<div class="card"><div class="card-h"><h2>Requirement sources</h2><span class="note push">PDF, DOCX or TXT · or paste text</span></div><div class="pad" style="display:grid;gap:16px">
-   <div class="drop ${U.drag?'on':''}" id="drop">${ic('upload-cloud')}<b style="color:var(--ink)">Drop requirement files here</b><span>or</span><label class="btn sec sm" style="margin:0">${ic('paperclip')}Choose files<input type="file" id="file" accept=".pdf,.docx,.txt" multiple hidden></label><span class="note">The prototype records file details; TXT content is added to the text editor.</span></div>
+   <div class="drop ${U.drag?'on':''}" id="drop">${ic('upload-cloud')}<b style="color:var(--ink)">Drop requirement files here</b><span>or</span><label class="btn sec sm" style="margin:0">${ic('paperclip')}Choose files<input type="file" id="file" accept=".pdf,.docx,.txt" multiple hidden></label><span class="note">PDF, DOCX or TXT, up to 20 MB. The text is read on the server.</span></div>
    ${p.files.length?`<div class="tw" style="border:1px solid var(--line);border-radius:8px"><table><thead><tr><th>File name</th><th>Type</th><th>Size</th><th>Uploaded</th><th>Status</th><th></th></tr></thead><tbody>${p.files.map(f=>`<tr><td>${ic('file-text')} ${esc(f.name)}</td><td>${esc(f.type)}</td><td class="nw">${esc(f.size)}</td><td class="nw">${fdt(f.date)}</td><td>${badge(f.status)}</td><td class="act">${btn('Remove','rmFile',{cls:'danger sm',x:f.id,icon:'trash-2'})}</td></tr>`).join('')}</tbody></table></div>`:''}
    <div><div class="row" style="justify-content:space-between;margin-bottom:6px"><label for="paste" style="margin:0">Paste requirement text</label><button class="lnk" data-a="sampleText">Load Apex sample text</button></div><textarea id="paste" data-bind="paste" rows="5" placeholder="Paste user stories, BRD sections or acceptance criteria">${esc(p.pasted)}</textarea></div>
    <div class="row">${btn(a?'Re-run Requirement Analysis':'Analyze Requirements','run',{cls:'ai',x:'analyze',icon:'sparkles',why:U.busy?'An agent is already running.':gate(p,'analyze')})}${a?'<span class="note">Re-running creates a new version and marks linked documents Needs Review.</span>':''}</div>
@@ -690,16 +693,23 @@ function render(){
 
 /* ---------- events ---------- */
 function go(x){const [page,tab]=x.split(':');S.r={page,tab:tab||S.r.tab||'overview'};if(page==='ws'&&!tab)S.r.tab='overview';save();render();window.scrollTo(0,0)}
-function addFiles(list){
-  const p=P();[...list].forEach(f=>{const ext=(f.name.split('.').pop()||'').toUpperCase();
-    if(!['PDF','DOCX','TXT'].includes(ext)){toast(`${f.name}: only PDF, DOCX and TXT files are supported.`,'bad');return}
-    if(f.size>20*1024*1024){toast(`${f.name} is over 20 MB. Split it or paste the relevant sections.`,'bad');return}
-    if(!f.size){toast(`${f.name} is empty.`,'bad');return}
-    const dup=p.files.findIndex(z=>z.name===f.name);if(dup>-1){p.files.splice(dup,1);toast(`${f.name} replaced with the new copy.`,'warn')}
-    const kb=f.size/1024;p.files.push({id:uid(),name:f.name,type:ext,date:now(),status:'Ready',size:kb>1024?(kb/1024).toFixed(1)+' MB':Math.max(1,Math.round(kb))+' KB'});
-    if(ext==='TXT'){const r=new FileReader();r.onload=()=>{p.pasted=(p.pasted?p.pasted+'\n\n':'')+String(r.result).slice(0,20000);save();render()};r.readAsText(f)}
-    toast(`${f.name} uploaded.`)});
-  if(!p.files.length)return;if(p.status==='Not Started')p.status='In Progress';p.updated=now();if(p.analysis)toast('Files changed after analysis. Re-run the analysis to include them.','warn');log(p,'info',`Requirement files uploaded to ${p.name}`);save();render();
+async function addFiles(list){
+  const p=P();let added=0;
+  for(const f of [...list]){
+    const ext=(f.name.split('.').pop()||'').toUpperCase();
+    if(!['PDF','DOCX','TXT'].includes(ext)){toast(`${f.name}: only PDF, DOCX and TXT files are supported.`,'bad');continue}
+    if(f.size>20*1024*1024){toast(`${f.name} is over 20 MB. Split it or paste the relevant sections.`,'bad');continue}
+    const same=z=>z.name.toLowerCase()===f.name.toLowerCase(),replacing=p.files.some(same);
+    try{
+      const r=fileFromApi(await api.uploadFile(p.id,f));
+      p.files=p.files.filter(z=>!same(z)).concat(r);added++;
+      if(r.status==='No text found')toast(`${r.name} has no readable text. It may be a scanned document. Paste the requirement text instead.`,'warn');
+      else if(r.status==='Failed')toast(`${r.name} could not be read. It may be damaged or password protected.`,'bad');
+      else toast(`${r.name} ${replacing?'replaced with the new copy':'uploaded'}.`);
+    }catch(err){toast(err.message,'bad')}
+  }
+  if(!added)return;
+  if(p.status==='Not Started')p.status='In Progress';p.updated=now();if(p.analysis)toast('Files changed after analysis. Re-run the analysis to include them.','warn');log(p,'info',`Requirement files uploaded to ${p.name}`);save();render();
 }
 const SAMPLE_TEXT='Apex Checkout requirements (sample)\n\nCHK-01 As a shopper, I can add products to my shopping cart.\nCHK-02 As a shopper, I can update product quantities in my cart.\nCHK-03 As a shopper, I can remove products from my cart.\nCHK-05 As a shopper, I can apply a discount coupon.\nCHK-12 As a guest, I can proceed to checkout without an account.\nCHK-07 As a shopper, I can select a delivery address.\nCHK-09 As a shopper, I can complete payment.\nBRD 6.4 Payment should be processed quickly.';
 document.addEventListener('click',e=>{
@@ -737,7 +747,7 @@ document.addEventListener('click',e=>{
   case 'mdv':{const d=p.docs[m.k],v=d.versions.find(z=>z.v===m.v)||d.versions[d.versions.length-1];exportMd(p,m.k,v);break}
   case 'run-detail':U.modal={kind:'run',id:x};renderModal();break;
   case 'tpl':U.modal={kind:'tpl',i:+x};renderModal();break;
-  case 'rmFile':{const f=p.files.find(z=>z.id===x);confirmBox('Remove file?',`${f.name} will be removed from ${p.name}. Generated documents are not changed.`,'Remove',()=>{p.files=p.files.filter(z=>z.id!==x);log(p,'info',`${f.name} removed from ${p.name}`);save();render();toast('File removed.')},true);break}
+  case 'rmFile':{const f=p.files.find(z=>String(z.id)===String(x));if(!f)break;confirmBox('Remove file?',`${f.name} will be removed from ${p.name}. Generated documents are not changed.`,'Remove',async()=>{try{await api.deleteFile(p.id,f.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}p.files=p.files.filter(z=>z.id!==f.id);log(p,'info',`${f.name} removed from ${p.name}`);save();render();toast('File removed.')},true);break}
   case 'sampleText':p.pasted=SAMPLE_TEXT;if(p.status==='Not Started')p.status='In Progress';save();render();toast('Sample requirement text loaded.');break;
   case 'saveAns':save();toast(`Answer for ${x} saved. It stays Open until you mark it answered.`);break;
   case 'sampleAns':{const q=p.qs.find(z=>z.id===x);q.answer=q.sample;save();render();$('ans-'+x)&&$('ans-'+x).focus();break}
@@ -823,6 +833,7 @@ async function loadProjects(){
     const ids=new Set(S.projects.map(p=>String(p.id)));
     S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
     S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
+    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi)}));
     if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
   }catch(e){U.err=e.message}
   U.loading=false;save();render();

@@ -2,12 +2,27 @@
 
 from collections.abc import Generator
 
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
 from ..core.config import DATA_DIR, DATABASE_URL
 
 # check_same_thread=False lets FastAPI use the SQLite connection across threads
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+
+
+def enable_foreign_keys(db_engine: Engine) -> None:
+    """SQLite ignores links between tables unless this is switched on for every connection."""
+
+    @event.listens_for(db_engine, "connect")
+    def _on_connect(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
+enable_foreign_keys(engine)
 
 
 def init_db() -> None:
