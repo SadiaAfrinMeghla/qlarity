@@ -1,7 +1,7 @@
 """What the requirements, questions and approval API accepts and returns."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
@@ -45,3 +45,28 @@ class ApprovalRead(BaseModel):
     open_questions: int
     can_approve: bool
     reason: str  # why approving is blocked, or "" when it is allowed
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
+ReqType = Literal["Functional", "Non-functional"]
+ReqStatus = Literal["Confirmed", "Needs clarification", "Vague", "Assumption"]  # Assumption: written down by a person, not yet confirmed
+
+
+class RequirementCreate(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    module: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = "General"
+    description: Text = ""
+    type: ReqType = "Functional"
+    status: ReqStatus = "Needs clarification"
+    source: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = "Manual entry"
+
+
+class RequirementUpdate(BaseModel):
+    """Send only the fields that change."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)] | None = None
+    module: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    description: Text | None = None
+    type: ReqType | None = None
+    status: ReqStatus | None = None
+    source: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None

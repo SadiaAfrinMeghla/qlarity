@@ -3,11 +3,15 @@
 from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
-from ..models.requirement import Question, QuestionStatus, Requirement
+from ..models.requirement import Question, QuestionStatus, Requirement, RequirementOrigin
 from .projects import get_project
 
 
 class QuestionNotFoundError(Exception):
+    pass
+
+
+class RequirementNotFoundError(Exception):
     pass
 
 
@@ -79,6 +83,11 @@ def approve(session: Session, project_id: int) -> dict:
     status = approval_status(session, project_id)
     if not status["can_approve"]:
         raise ApprovalError(status["reason"])
+    answered = {q.requirement_code for q in list_questions(session, project_id) if q.status == QuestionStatus.ANSWERED}
+    for req in list_requirements(session, project_id):
+        if req.status != "Confirmed" and req.code in answered:  # its question is answered, so it is now clear
+            req.status = "Confirmed"
+            session.add(req)
     project = session.get(Project, project_id)
     project.requirements_approved_at = utc_now()
     session.add(project)
@@ -93,6 +102,51 @@ def reopen_requirements(session: Session, project_id: int) -> dict:
     _clear_approval(session, project_id)
     session.commit()
     return approval_status(session, project_id)
+
+
+def add_requirement(session: Session, project_id: int, fields: dict) -> Requirement:
+    """A requirement written by a person. It is kept when the analysis runs again."""
+    taken = {r.code for r in list_requirements(session, project_id)}
+    number = 1
+    while f"REQ-{number:03d}" in taken:
+        number += 1
+    requirement = Requirement(project_id=project_id, code=f"REQ-{number:03d}", origin=RequirementOrigin.MANUAL, **fields)
+    _clear_approval(session, project_id)
+    session.add(requirement)
+    session.commit()
+    session.refresh(requirement)
+    return requirement
+
+
+def _get_requirement(session: Session, project_id: int, code: str) -> Requirement:
+    get_project(session, project_id)
+    query = select(Requirement).where(Requirement.project_id == project_id, Requirement.code == code.strip().upper())
+    requirement = session.exec(query).first()
+    if requirement is None:
+        raise RequirementNotFoundError(code)
+    return requirement
+
+
+def update_requirement(session: Session, project_id: int, code: str, changes: dict) -> Requirement:
+    requirement = _get_requirement(session, project_id, code)
+    changed = False
+    for field, value in changes.items():
+        if getattr(requirement, field) != value:
+            setattr(requirement, field, value)
+            changed = True
+    if changed:
+        _clear_approval(session, project_id)
+        session.add(requirement)
+        session.commit()
+        session.refresh(requirement)
+    return requirement
+
+
+def delete_requirement(session: Session, project_id: int, code: str) -> None:
+    requirement = _get_requirement(session, project_id, code)
+    session.delete(requirement)
+    _clear_approval(session, project_id)
+    session.commit()
 
 
 def _blocker(requirements: list[Requirement], open_count: int, project: Project) -> str | None:

@@ -46,5 +46,15 @@ window.api = (() => {
     fileText: (projectId, fileId) => request("GET", `/projects/${projectId}/files/${fileId}/text`),
     runAnalysis: (projectId, pastedText) => request("POST", `/projects/${projectId}/analysis`, { pasted_text: pastedText || "" }),
     latestAnalysis: (projectId) => request("GET", `/projects/${projectId}/analysis`),
+    listRequirements: (projectId) => request("GET", `/projects/${projectId}/requirements`),
+    addRequirement: (projectId, data) => request("POST", `/projects/${projectId}/requirements`, data),
+    updateRequirement: (projectId, code, data) => request("PATCH", `/projects/${projectId}/requirements/${code}`, data),
+    deleteRequirement: (projectId, code) => request("DELETE", `/projects/${projectId}/requirements/${code}`),
+    listQuestions: (projectId) => request("GET", `/projects/${projectId}/questions`),
+    answerQuestion: (projectId, code, answer) => request("PUT", `/projects/${projectId}/questions/${code}/answer`, { answer }),
+    reopenQuestion: (projectId, code) => request("POST", `/projects/${projectId}/questions/${code}/reopen`),
+    approvalStatus: (projectId) => request("GET", `/projects/${projectId}/requirements/approval`),
+    approveRequirements: (projectId) => request("POST", `/projects/${projectId}/requirements/approval`),
+    reopenRequirements: (projectId) => request("DELETE", `/projects/${projectId}/requirements/approval`),
   };
 })();

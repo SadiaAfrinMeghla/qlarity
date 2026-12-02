@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 8: the Requirement Analysis Agent uses Gemini to extract requirements, gaps and clarification questions.**
+**Chunk 9: requirements, clarification answers and approval are stored on the server and shared by every browser.**
 
 ## Run it locally
 
@@ -73,7 +73,7 @@ qlarity/
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | Done |
 | 7 | Gemini connection with validated JSON output | Done |
 | 8 | Requirement Analysis Agent | Done |
-| 9 | Clarifications and approval on the server | Next |
+| 9 | Clarifications and approval on the server | Done |
 | 10 | QA Planning Agent | |
 | 11 | Test Scenario Agent | |
 | 12 | Test Case Generation Agent | |
@@ -138,8 +138,29 @@ clarification questions (Q-01…). IDs are assigned by the server, not the AI. E
 "Needs clarification" or "Vague" is guaranteed at least one question.
 Input is limited to 150,000 characters. No readable text or too much text returns 422 without calling the AI.
 
-**Known limit:** the UI currently shows an analysis only in the browser that ran it. Chunk 9 moves
-requirements, questions and approvals to the server.
+**Known limit:** document version history (v1, v2, approved by…) is still stored in each browser.
+A second browser rebuilds it as v1. Chunk 14 moves it to the server.
+
+### Requirements, clarifications and approval
+
+All under `/api/projects/{id}`:
+
+| Method | URL | Description |
+|---|---|---|
+| GET | `/requirements` | List requirements (REQ-001…) |
+| POST | `/requirements` | Add a requirement by hand (kept when the analysis runs again) |
+| PATCH | `/requirements/{code}` | Edit a requirement (send only changed fields) |
+| DELETE | `/requirements/{code}` | Delete a requirement |
+| GET | `/questions` | List clarification questions with answers and status |
+| PUT | `/questions/{code}/answer` | Save an answer |
+| POST | `/questions/{code}/reopen` | Reopen an answered question to edit it |
+| GET | `/requirements/approval` | Whether the requirements can be approved, and why not |
+| POST | `/requirements/approval` | Approve (409 if any question is open) |
+| DELETE | `/requirements/approval` | Reopen approved requirements |
+
+Rules enforced by the server: requirements can be approved only after every clarification question is answered.
+Any change to requirements or answers clears the approval. Re-running the analysis keeps manual requirements and
+any answer whose question has the same wording.
 
 ## Tests
 
@@ -149,6 +170,20 @@ From the project root, with the virtual environment active:
 pip install -r backend/requirements.txt
 pytest -q
 ```
+
+## Database migrations (Alembic)
+
+The app applies migrations automatically when it starts. To change a table:
+
+1. Edit the model in `backend/app/models/`.
+2. Generate a migration, then **read the file it creates** before using it:
+   ```
+   alembic revision --autogenerate -m "describe the change"
+   ```
+3. Restart the server (or run `alembic upgrade head`).
+
+`alembic check` reports whether the database matches the models. A test fails in CI if a model changes without a migration.
+Back up `data/qlarity.db` before applying migrations to real data.
 
 ## AI setup
 

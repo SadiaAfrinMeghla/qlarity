@@ -159,12 +159,27 @@ function applyAnalysis(p,r){
   const mod=id=>(p.reqs.find(x=>x.id===id)||{}).module||'General';
   p.qs=r.questions.map(q=>{const o=old.find(z=>z.q===q.question);return {id:q.id,req:q.req,module:mod(q.req),q:q.question,reason:q.reason,sample:q.suggested_answer,answer:o?o.answer:'',status:o&&o.answer?'Answered':'Open'}});
 }
+/* Requirements, questions and approval live on the server; this copies them into the project shown on screen */
+const reqFromApi=r=>({id:r.code,module:r.module,title:r.title,desc:r.description,type:r.type,status:r.status,source:r.source});
+async function loadWorkspace(p,makeDocs=true){
+  const ap=await api.approvalStatus(p.id);
+  if(!ap.requirements)return; // not analysed on the server yet: leave what is on screen alone
+  const [reqs,qs,an]=await Promise.all([api.listRequirements(p.id),api.listQuestions(p.id),api.latestAnalysis(p.id).catch(()=>null)]);
+  if(an)applyAnalysis(p,an.result);
+  const drafts=new Map((p.qs||[]).map(q=>[q.id,q.answer]));
+  p.reqs=reqs.map(reqFromApi);
+  const mod=id=>(p.reqs.find(x=>x.id===id)||{}).module||'General';
+  p.qs=qs.map(q=>({id:q.code,req:q.requirement_code,module:mod(q.requirement_code),q:q.question,reason:q.reason,sample:q.suggested_answer,answer:q.answer||(q.status==='Open'&&drafts.get(q.code))||'',status:q.status}));
+  if(ap.approved)p.reqs.forEach(r=>{const q=p.qs.find(z=>z.req===r.id&&z.answer);if(q)r.note=q.answer});
+  p.reqApproved=ap.approved;
+  if(makeDocs&&!cur(p,'analysis')){newVersion(p,'overview');newVersion(p,'analysis');if(ap.approved){cur(p,'analysis').st='Approved';cur(p,'overview').st='Approved'}}
+}
 async function runAnalyze(p){
   const t0=Date.now();U.busy={pid:p.id,k:'analyze'};render();
   try{
     const res=await api.runAnalysis(p.id,p.pasted);
     const changed=p.reqApproved||cur(p,'plan');
-    applyAnalysis(p,res.result);p.reqApproved=false;newVersion(p,'overview');newVersion(p,'analysis');
+    applyAnalysis(p,res.result);await loadWorkspace(p,false);p.reqApproved=false;newVersion(p,'overview');newVersion(p,'analysis');
     if(changed){['plan','scen','tc'].forEach(x=>{if(cur(p,x))p.nr[x]=true});log(p,'warn',`Requirements re-analysed in ${p.name}: linked documents marked Needs Review`)}
     log(p,'gen',`Requirement Analysis Agent found ${p.reqs.length} requirements and ${p.qs.length} clarification questions in ${p.name}`);
     const v=cur(p,'analysis');S.runs.unshift({id:uid(),agent:AGENT.analyze,pid:p.id,date:now(),status:'Success',doc:DOCS.analysis[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${res.provider} · ${res.model}`});
@@ -350,8 +365,8 @@ function approveDoc(p,k){
 }
 function approveReq(p){
   const g=gate(p,'approveReq');if(g)return toast(g,'warn');
-  confirmBox('Approve requirements?',`All ${p.qs.length} clarification questions are answered. Approving as ${ME()} locks the answers into Requirement Analysis v${cur(p,'analysis').v} and unlocks QA Planning.`,'Approve requirements',()=>{
-    p.reqApproved=true;p.reqs.forEach(r=>{const q=p.qs.find(q=>q.req===r.id);if(q&&r.status!=='Confirmed'){r.status='Confirmed';r.note=q.answer}});
+  confirmBox('Approve requirements?',`All ${p.qs.length} clarification questions are answered. Approving as ${ME()} locks the answers into Requirement Analysis v${cur(p,'analysis').v} and unlocks QA Planning.`,'Approve requirements',async()=>{
+    try{await api.approveRequirements(p.id);await loadWorkspace(p)}catch(err){return toast(err.message,'bad')}
     const a=cur(p,'analysis');a.content=toMd(p,'analysis');a.st='Approved';a.appBy=ME();a.date=now();const o=cur(p,'overview');if(o&&o.st!=='Approved'){o.st='Approved';o.appBy=ME()}
     p.updated=now();log(p,'ok',`${ME()} approved requirements for ${p.name}`);save();render();toast('Requirements approved. QA Planning is unlocked.')});
 }
@@ -547,7 +562,7 @@ T.clarify=p=>{
   ${list.map(q=>{const lock=p.reqApproved||q.status==='Answered';return `<div class="qcard"><div class="qh"><div class="row"><b>${q.id}</b><span class="tag">${q.req}</span><span class="tag">${esc(q.module)}</span></div>${badge(q.status)}</div>
    <p><b>${esc(q.q)}</b></p><p class="why">Reason: ${esc(q.reason)}</p>
    <label for="ans-${q.id}">Answer</label><textarea id="ans-${q.id}" data-bind="ans" data-x="${q.id}" rows="2" ${lock?'disabled':''} placeholder="Record the confirmed answer from the client or developer">${esc(q.answer)}</textarea>
-   <div class="row">${p.reqApproved?'':q.status==='Answered'?btn('Edit answer','editAns',{cls:'sec sm',x:q.id,icon:'pencil'}):`${btn('Save answer','markAns',{cls:'sm',x:q.id,icon:'check'})}<button class="lnk" data-a="sampleAns" data-x="${q.id}" style="font-size:13px">Fill sample answer (demo)</button>`}</div></div>`}).join('')||empty('search-x','No questions match','Clear the filter to see all questions.')}</div>`;
+   <div class="row">${p.reqApproved?'':q.status==='Answered'?btn('Edit answer','editAns',{cls:'sec sm',x:q.id,icon:'pencil'}):`${btn('Save answer','markAns',{cls:'sm',x:q.id,icon:'check'})}${q.sample?`<button class="lnk" data-a="sampleAns" data-x="${q.id}" style="font-size:13px">Use suggested answer</button>`:''}`}</div></div>`}).join('')||empty('search-x','No questions match','Clear the filter to see all questions.')}</div>`;
 };
 T.plan=p=>{
   const c=cur(p,'plan'),g=gate(p,'plan'),ed=U.editPlan&&U.editPlan.pid===p.id;
@@ -766,7 +781,7 @@ document.addEventListener('click',e=>{
   case 'docGo':{const k=m.k;closeModal();S.cur=p.id;go('ws:'+k);break}
   case 'docSave':{const d=p.docs[m.k],c=d.versions[d.versions.length-1],val=$('dmd').value;
     if(c.st==='Approved'||c.st==='In Review'){const nv=newVersion(p,m.k,ME());nv.content=val;toast(`Saved as v${nv.v} (Draft). v${c.v} is kept.`,'warn')}else{c.content=val;c.date=now();c.by=ME();toast('Draft saved.')}
-    if(m.k==='analysis'&&p.reqApproved){p.reqApproved=false;['plan','scen','tc'].forEach(k=>{if(cur(p,k))p.nr[k]=true})}
+    if(m.k==='analysis'&&p.reqApproved){api.reopenRequirements(p.id).catch(()=>{});p.reqApproved=false;['plan','scen','tc'].forEach(k=>{if(cur(p,k))p.nr[k]=true})}
     m.edit=false;m.v=null;log(p,'info',`${ME()} edited ${DOCS[m.k][0]} in ${p.name}`);save();render();renderModal();break}
   case 'copyDoc':{const d=p.docs[m.k],v=d.versions.find(z=>z.v===m.v)||d.versions[d.versions.length-1];copyText(v.content,'Markdown copied.');break}
   case 'mdv':{const d=p.docs[m.k],v=d.versions.find(z=>z.v===m.v)||d.versions[d.versions.length-1];exportMd(p,m.k,v);break}
@@ -776,15 +791,16 @@ document.addEventListener('click',e=>{
   case 'sampleText':p.pasted=SAMPLE_TEXT;if(p.status==='Not Started')p.status='In Progress';save();render();toast('Sample requirement text loaded.');break;
   case 'saveAns':save();toast(`Answer for ${x} saved. It stays Open until you mark it answered.`);break;
   case 'sampleAns':{const q=p.qs.find(z=>z.id===x);q.answer=q.sample;save();render();$('ans-'+x)&&$('ans-'+x).focus();break}
-  case 'markAns':{const q=p.qs.find(z=>z.id===x);if(!q.answer.trim()){toast(`Write an answer for ${x} first.`,'bad');$('ans-'+x).focus();return}q.answer=q.answer.trim();q.status='Answered';log(p,'info',`${ME()} answered ${x} (${q.req}) in ${p.name}`);save();render();toast(openQ(p)?`${x} answered. ${openQ(p)} remaining.`:'All questions answered. You can approve the requirements now.');break}
-  case 'editAns':{const q=p.qs.find(z=>z.id===x);q.status='Open';save();render();$('ans-'+x)&&$('ans-'+x).focus();break}
+  case 'markAns':{const q=p.qs.find(z=>z.id===x);if(!q.answer.trim()){toast(`Write an answer for ${x} first.`,'bad');$('ans-'+x).focus();return}
+    const was=p.reqApproved;api.answerQuestion(p.id,x,q.answer).then(r=>{q.answer=r.answer;q.status=r.status;if(was)reqChanged(p,`${x} answer changed`);log(p,'info',`${ME()} answered ${x} (${q.req}) in ${p.name}`);save();render();toast(openQ(p)?`${x} answered. ${openQ(p)} remaining.`:'All questions answered. You can approve the requirements now.')}).catch(err=>toast(err.message,'bad'));break}
+  case 'editAns':{const q=p.qs.find(z=>z.id===x);api.reopenQuestion(p.id,x).then(()=>{q.status='Open';save();render();$('ans-'+x)&&$('ans-'+x).focus()}).catch(err=>toast(err.message,'bad'));break}
   case 'approveReq':approveReq(p);break;
-  case 'reopenReq':confirmBox('Reopen requirements?','Requirement approval is removed so answers can change. QA Plan, Test Scenarios and Test Cases will be marked Needs Review. Approved versions are kept.','Reopen',()=>{reqChanged(p,'Requirements reopened');save();render()},true);break;
+  case 'reopenReq':confirmBox('Reopen requirements?','Requirement approval is removed so answers can change. QA Plan, Test Scenarios and Test Cases will be marked Needs Review. Approved versions are kept.','Reopen',async()=>{try{await api.reopenRequirements(p.id)}catch(err){if(err.status!==409)return toast(err.message,'bad')}reqChanged(p,'Requirements reopened');save();render()},true);break;
   case 'editPlan':U.editPlan={pid:p.id,s:clone(p.plan)};render();break;
   case 'cancelPlan':U.editPlan=null;render();break;
   case 'savePlan':{p.plan=U.editPlan.s;U.editPlan=null;touched(p,'plan');log(p,'info',`${ME()} edited QA Test Plan in ${p.name}`);save();render();toast('QA Test Plan saved as Draft.');break}
   case 'editReq':U.modal={kind:'req',pid:p.id,id:x};renderModal();break;
-  case 'delReq':{const id=x;closeModal();confirmBox(`Delete ${id}?`,'Linked scenarios and test cases keep their IDs but lose coverage for this requirement. Linked documents will be marked Needs Review.','Delete',()=>{p.reqs=p.reqs.filter(r=>r.id!==id);reqChanged(p,`${id} deleted`);save();render()},true);break}
+  case 'delReq':{const id=x;closeModal();confirmBox(`Delete ${id}?`,'Linked scenarios and test cases keep their IDs but lose coverage for this requirement. Linked documents will be marked Needs Review.','Delete',async()=>{try{await api.deleteRequirement(p.id,id)}catch(err){if(err.status!==404)return toast(err.message,'bad')}p.reqs=p.reqs.filter(r=>r.id!==id);reqChanged(p,`${id} deleted`);save();render()},true);break}
   case 'editScen':U.modal={kind:'scen',pid:p.id,id:x};renderModal();break;
   case 'delScen':confirmBox(`Delete ${x}?`,`Test cases linked to ${x} stay, but will point to a missing scenario. This creates a new Draft version if the scenarios were approved.`,'Delete',()=>{p.scen=p.scen.filter(s=>s.id!==x);touched(p,'scen');log(p,'info',`${x} deleted in ${p.name}`);save();render();toast(`${x} deleted.`)},true);break;
   case 'editTc':U.modal={kind:'tc',pid:p.id,id:x};renderModal();break;
@@ -832,7 +848,10 @@ document.addEventListener('submit',async e=>{
   const p=P(m&&m.pid);
   if(f.id==='reqForm'){if(!v('rt')){m.err='Title is required.';renderModal();return}
     const o={module:v('rm')||'General',title:v('rt'),desc:v('rd'),type:$('rty').value,status:$('rs').value,source:v('rsrc')||'Manual entry'};
-    let id=m.id;if(id)Object.assign(p.reqs.find(r=>r.id===id),o);else{id=nextId(p.reqs,'REQ-');p.reqs.push(Object.assign({id},o))}
+    const body={module:o.module,title:o.title,description:o.desc,type:o.type,status:o.status,source:o.source};
+    let id=m.id;
+    try{if(id){const r=await api.updateRequirement(p.id,id,body);Object.assign(p.reqs.find(z=>z.id===id),reqFromApi(r))}else{const r=await api.addRequirement(p.id,body);id=r.code;p.reqs.push(reqFromApi(r))}}
+    catch(err){m.err=err.message;renderModal();return}
     closeModal();reqChanged(p,`${id} ${m.id?'edited':'added'}`);if(!m.id||!p.reqApproved)toast(`${id} saved.`);save();render();return}
   if(f.id==='scenForm'){const rs=[...f.querySelectorAll('[name=sreq]:checked')].map(c=>c.value);
     if(!rs.length){m.err='Link the scenario to at least one REQ ID.';renderModal();return}if(!v('stl')){m.err='Title is required.';renderModal();return}
@@ -858,7 +877,7 @@ async function loadProjects(){
     const ids=new Set(S.projects.map(p=>String(p.id)));
     S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
     S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
-    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi)}));
+    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p)}));
     if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
   }catch(e){U.err=e.message}
   U.loading=false;save();render();

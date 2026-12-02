@@ -124,3 +124,63 @@ def test_project_with_no_questions_can_be_approved_straight_away(client, monkeyp
     pid = client.post("/api/projects", json={"name": "Clear"}).json()["id"]
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "x"})
     assert client.post(f"/api/projects/{pid}/requirements/approval").status_code == 200
+
+
+def approve_all(client, pid):
+    answer(client, pid, "Q-01")
+    answer(client, pid, "Q-02")
+    return client.post(f"/api/projects/{pid}/requirements/approval")
+
+
+def test_approving_confirms_requirements_whose_question_is_answered(client, project):
+    approve_all(client, project)
+    statuses = {r["code"]: r["status"] for r in client.get(f"/api/projects/{project}/requirements").json()}
+    assert statuses == {"REQ-001": "Confirmed", "REQ-002": "Confirmed"}
+
+
+def test_add_a_requirement_by_hand(client, project):
+    response = client.post(f"/api/projects/{project}/requirements", json={"title": "  Logout  ", "module": "Auth"})
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["code"], body["title"], body["origin"], body["source"]) == ("REQ-003", "Logout", "Manual", "Manual entry")
+
+
+@pytest.mark.parametrize("body", [{"title": ""}, {"title": "X", "type": "Sometimes"}, {"title": "X", "status": "Done"}])
+def test_invalid_requirement_is_422(client, project, body):
+    assert client.post(f"/api/projects/{project}/requirements", json=body).status_code == 422
+
+
+def test_edit_a_requirement(client, project):
+    response = client.patch(f"/api/projects/{project}/requirements/req-002", json={"status": "Vague"})
+    assert response.status_code == 200
+    assert (response.json()["status"], response.json()["title"]) == ("Vague", "Payment methods")
+
+
+def test_delete_a_requirement(client, project):
+    assert client.delete(f"/api/projects/{project}/requirements/REQ-001").status_code == 204
+    assert [r["code"] for r in client.get(f"/api/projects/{project}/requirements").json()] == ["REQ-002"]
+    assert client.delete(f"/api/projects/{project}/requirements/REQ-001").status_code == 404
+
+
+def test_requirement_changes_clear_approval(client, project):
+    approve_all(client, project)
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Logout"})
+    assert client.get(f"/api/projects/{project}/requirements/approval").json()["approved"] is False
+
+
+def test_saving_an_unchanged_requirement_keeps_approval(client, project):
+    approve_all(client, project)
+    client.patch(f"/api/projects/{project}/requirements/REQ-001", json={"title": "Add to cart"})
+    assert client.get(f"/api/projects/{project}/requirements/approval").json()["approved"] is True
+
+
+def test_manual_requirement_survives_a_new_analysis(client, project):
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Logout"})
+    client.post(f"/api/projects/{project}/analysis", json={"pasted_text": "again"})
+    titles = [r["title"] for r in client.get(f"/api/projects/{project}/requirements").json()]
+    assert "Logout" in titles
+
+
+def test_manual_requirement_can_be_an_assumption(client, project):
+    response = client.post(f"/api/projects/{project}/requirements", json={"title": "Guest checkout", "status": "Assumption"})
+    assert response.status_code == 201 and response.json()["status"] == "Assumption"

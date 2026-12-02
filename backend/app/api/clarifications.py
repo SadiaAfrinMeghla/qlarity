@@ -6,7 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlmodel import Session
 
 from ..db.session import get_session
-from ..schemas.clarifications import AnswerIn, ApprovalRead, QuestionRead, RequirementRead
+from ..schemas.clarifications import (
+    AnswerIn,
+    ApprovalRead,
+    QuestionRead,
+    RequirementCreate,
+    RequirementRead,
+    RequirementUpdate,
+)
 from ..services import clarifications as service
 from ..services.projects import ProjectNotFoundError
 
@@ -14,12 +21,12 @@ router = APIRouter(prefix="/api/projects/{project_id}", tags=["Requirements and 
 
 DbId = Annotated[int, Path(ge=1, le=2**63 - 1)]  # SQLite's largest id
 Code = Annotated[str, Path(max_length=20)]
-NOT_FOUND = {404: {"description": "Project or question not found"}}
+NOT_FOUND = {404: {"description": "Project, requirement or question not found"}}
 BLOCKED = {409: {"description": "Not allowed right now; the message says why"}}
 
 
 def _not_found(error: Exception) -> HTTPException:
-    what = "Project" if isinstance(error, ProjectNotFoundError) else "Question"
+    what = {ProjectNotFoundError: "Project", service.RequirementNotFoundError: "Requirement"}.get(type(error), "Question")
     return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"{what} not found.")
 
 
@@ -87,3 +94,36 @@ def reopen_requirements(project_id: DbId, session: Session = Depends(get_session
         raise _not_found(error)
     except service.ApprovalError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+
+
+# These use /requirements/{code}, so they must come after /requirements/approval:
+# FastAPI matches routes in order, and {code} would otherwise also match the word "approval".
+
+
+@router.post("/requirements", response_model=RequirementRead, status_code=status.HTTP_201_CREATED,
+             summary="Add a requirement by hand", responses=NOT_FOUND)
+def add_requirement(project_id: DbId, data: RequirementCreate, session: Session = Depends(get_session)):
+    """Gets the next free REQ code. Kept when the analysis runs again. Clears any approval."""
+    try:
+        return service.add_requirement(session, project_id, data.model_dump())
+    except ProjectNotFoundError as error:
+        raise _not_found(error)
+
+
+@router.patch("/requirements/{code}", response_model=RequirementRead, summary="Edit a requirement", responses=NOT_FOUND)
+def update_requirement(project_id: DbId, code: Code, data: RequirementUpdate, session: Session = Depends(get_session)):
+    """Send only the fields that change. A real change clears any approval."""
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
+    try:
+        return service.update_requirement(session, project_id, code, changes)
+    except (ProjectNotFoundError, service.RequirementNotFoundError) as error:
+        raise _not_found(error)
+
+
+@router.delete("/requirements/{code}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a requirement",
+               responses=NOT_FOUND)
+def delete_requirement(project_id: DbId, code: Code, session: Session = Depends(get_session)):
+    try:
+        service.delete_requirement(session, project_id, code)
+    except (ProjectNotFoundError, service.RequirementNotFoundError) as error:
+        raise _not_found(error)
