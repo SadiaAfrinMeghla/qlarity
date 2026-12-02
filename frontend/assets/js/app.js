@@ -174,6 +174,30 @@ async function loadWorkspace(p,makeDocs=true){
   p.reqApproved=ap.approved;
   if(makeDocs&&!cur(p,'analysis')){newVersion(p,'overview');newVersion(p,'analysis');if(ap.approved){cur(p,'analysis').st='Approved';cur(p,'overview').st='Approved'}}
 }
+/* QA Test Plan: the server stores every version; the screen shows the current one */
+function applyPlan(p,r){
+  p.plan=r.sections.map(s=>({k:s.key,t:s.title,b:s.body}));
+  p.planInfo={version:r.version,status:r.status,warnings:r.warnings,provider:r.provider,model:r.model};
+  p.planNotes=r.notes;p.nr.plan=r.needs_review;
+}
+async function loadPlan(p){
+  const versions=await api.planVersions(p.id); // an empty list (not a 404) when there is no plan yet
+  if(!versions.length)return;
+  const r=await api.getPlan(p.id);applyPlan(p,r);
+  if(!cur(p,'plan'))newVersion(p,'plan');
+  if(r.status==='Approved')cur(p,'plan').st='Approved';
+}
+async function runPlan(p){
+  const t0=Date.now();U.busy={pid:p.id,k:'plan'};render();
+  try{
+    const r=await api.generatePlan(p.id,p.planNotes);
+    applyPlan(p,r);newVersion(p,'plan');
+    const v=cur(p,'plan');log(p,'gen',`QA Planning Agent drafted QA Test Plan v${v.v} for ${p.name}`);
+    S.runs.unshift({id:uid(),agent:AGENT.plan,pid:p.id,date:now(),status:'Success',doc:DOCS.plan[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${r.provider} · ${r.model}`});
+    U.busy=null;save();render();
+    toast(`${DOCS.plan[0]} v${v.v} generated as Draft. Review it before approving.`+(r.warnings.length?' Check the warnings at the top.':''),r.warnings.length?'warn':undefined);
+  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+}
 async function runAnalyze(p){
   const t0=Date.now();U.busy={pid:p.id,k:'analyze'};render();
   try{
@@ -334,6 +358,7 @@ function runAgent(p,k){
   const dk=k==='analyze'?'analysis':k,prev=cur(p,dk);
   const go=()=>{
     if(k==='analyze')return runAnalyze(p);
+    if(k==='plan')return runPlan(p);
     U.busy={pid:p.id,k};render();
     const t0=Date.now();
     setTimeout(()=>{
@@ -358,7 +383,9 @@ function sendReview(p,k){const g=k==='analysis'?(st(p,k)==='Draft'?'':'Only Draf
 function approveDoc(p,k){
   if(k==='analysis')return approveReq(p);
   const g=approveGate(p,k);if(g)return toast(g,'warn');const c=cur(p,k);
-  confirmBox(`Approve ${DOCS[k][0]} v${c.v}?`,`You are approving as ${ME()}. Only a person can approve QA documents; the AI only drafts them.`,'Approve',()=>{c.st='Approved';c.appBy=ME();c.date=now();p.nr[k]=false;p.updated=now();
+  confirmBox(`Approve ${DOCS[k][0]} v${c.v}?`,`You are approving as ${ME()}. Only a person can approve QA documents; the AI only drafts them.`,'Approve',async()=>{
+    if(k==='plan'&&p.planInfo){try{applyPlan(p,await api.approvePlan(p.id))}catch(err){return toast(err.message,'bad')}}
+    c.st='Approved';c.appBy=ME();c.date=now();p.nr[k]=false;p.updated=now();
     if(k==='tc'&&cur(p,'rtm')){const r=cur(p,'rtm');r.content=toMd(p,'rtm')}
     if(steps(p).every(s=>s[1]==='Completed'))p.status='Completed';
     log(p,'ok',`${ME()} approved ${DOCS[k][0]} v${c.v} in ${p.name}`);save();render();toast(`${DOCS[k][0]} v${c.v} approved.`)});
@@ -567,7 +594,10 @@ T.clarify=p=>{
 };
 T.plan=p=>{
   const c=cur(p,'plan'),g=gate(p,'plan'),ed=U.editPlan&&U.editPlan.pid===p.id;
-  const top=`${g?gateBox(g):p.nr.plan?gateBox('Requirements changed after this plan was generated. Review it, then regenerate or edit and approve again.','red'):''}`;
+  const warn=p.planInfo&&p.planInfo.warnings.length?gateBox(`Check before approving: ${p.planInfo.warnings.map(esc).join(' ')}`):'';
+  const notes=g||ed?'':`<div class="card" style="padding:16px var(--cx)"><label for="plan-notes"><b>Planning notes</b> <span class="note">(optional, used when the plan is generated)</span></label>
+    <textarea id="plan-notes" data-bind="planNotes" rows="3" style="width:100%;margin-top:6px" placeholder="Team size, environments and URLs, browsers and devices, release date, effort. Anything not given here is written as 'To be confirmed'.">${esc(p.planNotes||'')}</textarea></div>`;
+  const top=`${g?gateBox(g):p.nr.plan?gateBox('Requirements changed after this plan was generated. Review it, then regenerate or edit and approve again.','red'):''}${warn}${notes}`;
   if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('clipboard-list','No QA Test Plan yet','The QA Planning Agent drafts a 15-section plan from the approved requirements and answered clarifications.',btn('Generate QA Test Plan','run',{cls:'ai',x:'plan',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>QA Test Plan</h2>${docActions(p,'plan',{extra:ed?'':btn('Edit plan','editPlan',{cls:'sec',icon:'pencil'})+btn('Regenerate','run',{cls:'ai',x:'plan',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
   ${ed?`<div class="gate info" style="margin:16px var(--cx) 0">${ic('pencil')}<div>Editing ${c.st==='Approved'||c.st==='In Review'?`v${c.v} is ${c.st.toLowerCase()}, so saving creates v${c.v+1} (Draft).`:`v${c.v} (Draft). Saving updates this draft.`}</div></div>`:''}
@@ -801,7 +831,12 @@ document.addEventListener('click',e=>{
   case 'reopenReq':confirmBox('Reopen requirements?','Requirement approval is removed so answers can change. QA Plan, Test Scenarios and Test Cases will be marked Needs Review. Approved versions are kept.','Reopen',async()=>{try{await api.reopenRequirements(p.id)}catch(err){if(err.status!==409)return toast(err.message,'bad')}reqChanged(p,'Requirements reopened');save();render()},true);break;
   case 'editPlan':U.editPlan={pid:p.id,s:clone(p.plan)};render();break;
   case 'cancelPlan':U.editPlan=null;render();break;
-  case 'savePlan':{p.plan=U.editPlan.s;U.editPlan=null;touched(p,'plan');log(p,'info',`${ME()} edited QA Test Plan in ${p.name}`);save();render();toast('QA Test Plan saved as Draft.');break}
+  case 'savePlan':{const edited=U.editPlan.s;
+    if(!p.planInfo){p.plan=edited;U.editPlan=null;touched(p,'plan');log(p,'info',`${ME()} edited QA Test Plan in ${p.name}`);save();render();toast('QA Test Plan saved as Draft.');break}
+    const changes=edited.filter((sec,i)=>sec.b!==p.plan[i].b);
+    (async()=>{try{let r=null;for(const sec of changes)r=await api.updatePlanSection(p.id,sec.k,sec.b);
+      if(r)applyPlan(p,r);U.editPlan=null;if(r)touched(p,'plan');log(p,'info',`${ME()} edited QA Test Plan in ${p.name}`);save();render();toast(r?'QA Test Plan saved as Draft.':'No changes to save.')}
+    catch(err){toast(err.message,'bad')}})();break}
   case 'editReq':U.modal={kind:'req',pid:p.id,id:x};renderModal();break;
   case 'delReq':{const id=x;closeModal();confirmBox(`Delete ${id}?`,'Linked scenarios and test cases keep their IDs but lose coverage for this requirement. Linked documents will be marked Needs Review.','Delete',async()=>{try{await api.deleteRequirement(p.id,id)}catch(err){if(err.status!==404)return toast(err.message,'bad')}p.reqs=p.reqs.filter(r=>r.id!==id);reqChanged(p,`${id} deleted`);save();render()},true);break}
   case 'editScen':U.modal={kind:'scen',pid:p.id,id:x};renderModal();break;
@@ -819,6 +854,7 @@ document.addEventListener('input',e=>{
   if(d.q!==undefined&&t.tagName==='INPUT'){U.q[d.q]=t.value;render();return}
   const p=P();
   if(d.bind==='paste'){p.pasted=t.value;save()}
+  if(d.bind==='planNotes'){p.planNotes=t.value;save()}
   if(d.bind==='ans'){const q=p.qs.find(z=>z.id===d.x);if(q){q.answer=t.value;save()}}
   if(d.bind==='plan'&&U.editPlan){U.editPlan.s[+d.x].b=t.value}
 });
@@ -880,7 +916,7 @@ async function loadProjects(){
     const ids=new Set(S.projects.map(p=>String(p.id)));
     S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
     S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
-    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p)}));
+    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p);await loadPlan(p)}));
     if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
   }catch(e){U.err=e.message}
   U.loading=false;save();render();

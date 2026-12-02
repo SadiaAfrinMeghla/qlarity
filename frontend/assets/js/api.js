@@ -56,6 +56,11 @@ window.api = (() => {
     approvalStatus: (projectId) => request("GET", `/projects/${projectId}/requirements/approval`),
     approveRequirements: (projectId) => request("POST", `/projects/${projectId}/requirements/approval`),
     reopenRequirements: (projectId) => request("DELETE", `/projects/${projectId}/requirements/approval`),
+    planVersions: (projectId) => request("GET", `/projects/${projectId}/test-plan/versions`),
+    getPlan: (projectId) => request("GET", `/projects/${projectId}/test-plan`),
+    generatePlan: (projectId, notes) => request("POST", `/projects/${projectId}/test-plan`, { notes: notes || "" }),
+    updatePlanSection: (projectId, key, body) => request("PUT", `/projects/${projectId}/test-plan/sections/${key}`, { body }),
+    approvePlan: (projectId) => request("POST", `/projects/${projectId}/test-plan/approval`),
     questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);

@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Hardening done: stable requirement codes, verified source quotes, clarification exports, ruff in CI.**
+**Chunk 10: the QA Test Plan Agent drafts a 17-section plan (frontend and backend) from approved requirements.**
 
 ## Run it locally
 
@@ -74,8 +74,8 @@ qlarity/
 | 7 | Gemini connection with validated JSON output | Done |
 | 8 | Requirement Analysis Agent | Done |
 | 9 | Clarifications and approval on the server | Done |
-| 10 | QA Planning Agent | Next |
-| 11 | Test Scenario Agent | |
+| 10 | QA Planning Agent | Done |
+| 11 | Test Scenario Agent | Next |
 | 12 | Test Case Generation Agent | |
 | 13 | RTM and Markdown/Excel export | |
 | 14 | Version history and change impact (Needs Review) | |
@@ -165,6 +165,24 @@ All under `/api/projects/{id}`:
 Rules enforced by the server: requirements can be approved only after every clarification question is answered.
 Any change to requirements or answers clears the approval. Re-running the analysis keeps manual requirements and
 any answer whose question has the same wording.
+
+### QA test plan
+
+All under `/api/projects/{id}/test-plan`:
+
+| Method | URL | Description |
+|---|---|---|
+| POST | `` | Generate a plan with the AI, with optional `notes` (201). Refused (409) until the requirements are approved |
+| GET | `` | The current plan, including `needs_review` and `warnings` |
+| GET | `/versions` | Every version, newest first |
+| PUT | `/sections/{key}` | Edit one section. A draft changes in place; editing an approved plan saves a new draft version |
+| POST | `/approval` | Approve the current plan |
+
+The plan has 17 fixed sections, including **Frontend Testing** and **Backend and API Testing**. The AI uses only
+the approved requirements, the answered clarifications and the planning notes. Team facts that are not given
+(people, dates, environments, effort) are written as "To be confirmed". Any requirement code in the plan that does
+not exist in the project is listed as a warning. If the requirements are approved again later, the plan is marked
+as needing review and cannot be approved until it is regenerated.
 
 ## Development
 
