@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 7: switchable AI model layer, with Gemini (free tier) as the first provider.**
+**Chunk 8: the Requirement Analysis Agent uses Gemini to extract requirements, gaps and clarification questions.**
 
 ## Run it locally
 
@@ -72,8 +72,8 @@ qlarity/
 | 5B | Connect the UI to the API | Done |
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | Done |
 | 7 | Gemini connection with validated JSON output | Done |
-| 8 | Requirement Analysis Agent | Next |
-| 9 | Clarifications and approval on the server | |
+| 8 | Requirement Analysis Agent | Done |
+| 9 | Clarifications and approval on the server | Next |
 | 10 | QA Planning Agent | |
 | 11 | Test Scenario Agent | |
 | 12 | Test Case Generation Agent | |
@@ -125,6 +125,21 @@ Uploading a file with the same name replaces the old one. Each file gets a statu
 Wrong type returns 415, over 20 MB returns 413, and an empty or mislabelled file returns 422.
 
 Uploaded files are stored in `data/uploads/<project id>/`, which Git ignores.
+
+### Requirement analysis
+
+| Method | URL | Description |
+|---|---|---|
+| POST | `/api/projects/{id}/analysis` | Run the Requirement Analysis Agent on the Ready files plus optional `pasted_text` (201) |
+| GET | `/api/projects/{id}/analysis` | Get the latest analysis |
+
+The agent returns requirements (REQ-001…), missing details, vague statements, conflicts, edge cases and
+clarification questions (Q-01…). IDs are assigned by the server, not the AI. Every requirement marked
+"Needs clarification" or "Vague" is guaranteed at least one question.
+Input is limited to 150,000 characters. No readable text or too much text returns 422 without calling the AI.
+
+**Known limit:** the UI currently shows an analysis only in the browser that ran it. Chunk 9 moves
+requirements, questions and approvals to the server.
 
 ## Tests
 

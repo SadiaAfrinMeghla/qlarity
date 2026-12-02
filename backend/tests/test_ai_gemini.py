@@ -182,3 +182,26 @@ def test_factory_passes_a_shorter_timeout(monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "test-model")
     assert get_provider(timeout=30)._timeout == 30
     assert get_provider()._timeout == 120
+
+
+def test_cut_off_answer_says_so():
+    payload = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": '{"summary": "ha'}]}}]}
+    with pytest.raises(base.AIBadResponseError, match="too long"):
+        gemini(answer(payload)).generate_json("x", "y", SCHEMA)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"promptFeedback": {"blockReason": "SAFETY"}},
+        {"candidates": [{"finishReason": "RECITATION", "content": {"parts": []}}]},
+    ],
+)
+def test_blocked_answer_says_so(payload):
+    with pytest.raises(base.AIBadResponseError, match="refused to answer"):
+        gemini(answer(payload)).generate_json("x", "y", SCHEMA)
+
+
+def test_normal_finish_reason_is_fine():
+    payload = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": '{"summary": "ok"}'}]}}]}
+    assert gemini(answer(payload)).generate_json("x", "y", SCHEMA) == {"summary": "ok"}

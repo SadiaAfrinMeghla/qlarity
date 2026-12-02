@@ -148,6 +148,30 @@ function genAnalysis(p){
   manual.forEach(m=>{if(p.reqs.some(r=>r.id===m.id))m.id=nextId(p.reqs,'REQ-');p.reqs.push(m)});
   p.qs=k.qs.map(q=>{const o=old.find(z=>z.q===q[3]);return {id:q[0],req:q[1],module:q[2],q:q[3],reason:q[4],sample:q[5],answer:o?o.answer:'',status:o&&o.answer?'Answered':'Open'}});
 }
+/* Real Requirement Analysis Agent: turn the server's result into the shapes the screens use */
+function applyAnalysis(p,r){
+  const pairs=list=>(list||[]).map(f=>[f.req,f.text]);
+  const used=p.files.filter(f=>f.status==='Ready').map(f=>f.name).concat(p.pasted.trim()?['pasted text']:[]);
+  p.analysis={objective:r.objective,functions:r.functions||[],summary:r.summary,missing:pairs(r.missing),vague:pairs(r.vague),conflicts:pairs(r.conflicts),edges:pairs(r.edge_cases),source:used.join(' + ')||'—'};
+  const manual=(p.reqs||[]).filter(x=>x.source==='Manual entry'),old=p.qs||[];
+  p.reqs=r.requirements.map(x=>({id:x.id,module:x.module,title:x.title,desc:x.description,type:x.type,status:x.status,source:x.source}));
+  manual.forEach(m=>{if(p.reqs.some(x=>x.id===m.id))m.id=nextId(p.reqs,'REQ-');p.reqs.push(m)});
+  const mod=id=>(p.reqs.find(x=>x.id===id)||{}).module||'General';
+  p.qs=r.questions.map(q=>{const o=old.find(z=>z.q===q.question);return {id:q.id,req:q.req,module:mod(q.req),q:q.question,reason:q.reason,sample:q.suggested_answer,answer:o?o.answer:'',status:o&&o.answer?'Answered':'Open'}});
+}
+async function runAnalyze(p){
+  const t0=Date.now();U.busy={pid:p.id,k:'analyze'};render();
+  try{
+    const res=await api.runAnalysis(p.id,p.pasted);
+    const changed=p.reqApproved||cur(p,'plan');
+    applyAnalysis(p,res.result);p.reqApproved=false;newVersion(p,'overview');newVersion(p,'analysis');
+    if(changed){['plan','scen','tc'].forEach(x=>{if(cur(p,x))p.nr[x]=true});log(p,'warn',`Requirements re-analysed in ${p.name}: linked documents marked Needs Review`)}
+    log(p,'gen',`Requirement Analysis Agent found ${p.reqs.length} requirements and ${p.qs.length} clarification questions in ${p.name}`);
+    const v=cur(p,'analysis');S.runs.unshift({id:uid(),agent:AGENT.analyze,pid:p.id,date:now(),status:'Success',doc:DOCS.analysis[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${res.provider} · ${res.model}`});
+    if(p.status==='Not Started')p.status='In Progress';
+    U.busy=null;save();render();toast(`${DOCS.analysis[0]} v${v.v} generated as Draft. Review it before approving.`);
+  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+}
 function genPlan(p){
   const k=(PACK[p.pack]||PACK.apex).plan,fn=p.reqs.filter(r=>r.type==='Functional'),nf=p.reqs.filter(r=>r.type!=='Functional');
   const mods=[...new Set(fn.map(r=>r.module))],av=cur(p,'analysis');
@@ -294,6 +318,7 @@ function runAgent(p,k){
   if(U.busy||gate(p,k))return;
   const dk=k==='analyze'?'analysis':k,prev=cur(p,dk);
   const go=()=>{
+    if(k==='analyze')return runAnalyze(p);
     U.busy={pid:p.id,k};render();
     const t0=Date.now();
     setTimeout(()=>{
@@ -668,7 +693,7 @@ function renderModal(){
    `${latest?(editable?btn('Edit','docEdit',{cls:'sec',icon:'pencil'}):btn('Edit in workspace','docGo',{cls:'sec',icon:'pencil'}))+lifeBtn(p,k):`<span class="note" style="margin-right:auto">Older version: read only.</span>`}
     ${btn('Copy Markdown','copyDoc',{cls:'sec',icon:'copy'})}${btn('Export Markdown','mdv',{cls:'sec',icon:'file-down'})}${sheetRows(p,k)&&latest?btn('Export Excel','xlsx',{cls:'sec',x:k,icon:'sheet'}):''}`}</div></div>`}
   if(m.kind==='run'){const r=S.runs.find(x=>x.id===m.id),pp=P(r.pid);h=`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${esc(r.agent)}</h2><button class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb" style="display:grid;gap:14px">
-   <dl class="dl"><dt>Project</dt><dd>${esc(pp.name)}</dd><dt>Executed</dt><dd>${fdt(r.date)}</dd><dt>Status</dt><dd>${badge(r.status)}</dd><dt>Duration</dt><dd>${esc(r.dur)}</dd><dt>Output</dt><dd>${esc(r.doc)} v${r.v} (saved as Draft)</dd><dt>Model</dt><dd>${r.agent.startsWith('RTM')?'None (rule-based)':'Simulated in prototype'}</dd></dl>
+   <dl class="dl"><dt>Project</dt><dd>${esc(pp.name)}</dd><dt>Executed</dt><dd>${fdt(r.date)}</dd><dt>Status</dt><dd>${badge(r.status)}</dd><dt>Duration</dt><dd>${esc(r.dur)}</dd><dt>Output</dt><dd>${esc(r.doc)} v${r.v} (saved as Draft)</dd><dt>Model</dt><dd>${r.agent.startsWith('RTM')?'None (rule-based)':esc(r.model||'Simulated in prototype')}</dd></dl>
    <p class="note">Steps: gate check passed → loaded approved project context → ${r.agent.startsWith('RTM')?'computed links in code':'generated structured output and validated it'} → saved a new version.</p></div><div class="mf">${btn('Open project','open',{cls:'sec',x:r.pid})}<button class="btn" data-a="close">Close</button></div></div>`}
   if(m.kind==='tpl'){const t=TPL[m.i],sample=S.projects.find(x=>cur(x,t[3]));h=`<div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${t[0]} template</h2><button class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb md" style="max-height:62vh;overflow:auto">
    <p class="note">Example filled from ${esc(sample.name)}.</p>${mdHtml(cur(sample,t[3]).content)}</div><div class="mf"><button class="btn" data-a="close">Close</button></div></div>`}

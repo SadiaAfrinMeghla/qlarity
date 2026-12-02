@@ -44,5 +44,7 @@ window.api = (() => {
     },
     deleteFile: (projectId, fileId) => request("DELETE", `/projects/${projectId}/files/${fileId}`),
     fileText: (projectId, fileId) => request("GET", `/projects/${projectId}/files/${fileId}/text`),
+    runAnalysis: (projectId, pastedText) => request("POST", `/projects/${projectId}/analysis`, { pasted_text: pastedText || "" }),
+    latestAnalysis: (projectId) => request("GET", `/projects/${projectId}/analysis`),
   };
 })();

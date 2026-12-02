@@ -19,6 +19,7 @@ from .base import (
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 TIMEOUT_SECONDS = 120
 RETRY_WAITS = (2, 5)  # seconds to wait before each retry of a temporary failure
+BLOCKED_REASONS = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}
 RETRY_STATUS = {500, 502, 503, 504}  # Google is busy or briefly broken; 429 (quota) is not retried
 
 
@@ -103,6 +104,10 @@ class GeminiProvider(AIProvider):
     def _parse(response: httpx.Response) -> dict[str, Any]:
         try:
             data = response.json()
+        except ValueError:
+            raise AIBadResponseError("Gemini gave an answer that could not be read. Try again.") from None
+        _check_finished(data)
+        try:
             parts = data["candidates"][0]["content"]["parts"]
             text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
             result = json.loads(text)
@@ -111,6 +116,23 @@ class GeminiProvider(AIProvider):
         if not isinstance(result, dict):
             raise AIBadResponseError("Gemini gave an answer in the wrong shape. Try again.")
         return result
+
+
+def _check_finished(data: Any) -> None:
+    """Explain a cut-off or blocked answer instead of calling it unreadable."""
+    if not isinstance(data, dict):
+        return
+    blocked = (data.get("promptFeedback") or {}).get("blockReason")
+    candidates = data.get("candidates") or [{}]
+    finish = candidates[0].get("finishReason", "") if isinstance(candidates[0], dict) else ""
+    if finish == "MAX_TOKENS":
+        raise AIBadResponseError(
+            "The answer was too long for the AI and got cut off. Analyse fewer or shorter files at a time."
+        )
+    if blocked or finish in BLOCKED_REASONS:
+        raise AIBadResponseError(
+            f"Gemini refused to answer this content ({blocked or finish}). Check the text, or try a different model."
+        )
 
 
 def _google_reason(response: httpx.Response) -> str:
