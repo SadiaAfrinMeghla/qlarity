@@ -569,13 +569,13 @@ function projectCard(p){
   return `<div class="card pcard"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h3>${esc(p.name)}</h3>${badge(p.status)}</div><p>${esc(p.desc)}</p>
   <div class="meta"><span><b>${p.reqs.length}</b> requirements</span><span><b>${p.tc.length}</b> test cases</span><span><b>${done}/6</b> docs approved</span></div>
   <div><div class="prog-l"><span>Lifecycle progress</span><span class="mono">${progress(p)}%</span></div><div class="bar"><div style="width:${progress(p)}%"></div></div></div>
-  <div class="foot"><span class="note">Updated ${fd(p.updated)}</span>${btn('Open Project','open',{cls:'sec sm',x:p.id,icon:'arrow-right'})}</div></div>`;
+  <div class="foot"><span class="note">Updated ${fd(p.updated)}</span><span class="row" style="gap:6px;flex-wrap:nowrap">${btn('','delProject',{cls:'danger sm only',x:p.id,icon:'trash-2',tip:'Delete project'})}${btn('Open Project','open',{cls:'sec sm',x:p.id,icon:'arrow-right'})}</span></div></div>`;
 }
 function projectRow(p){
   const done=DOC_ORDER.filter(k=>st(p,k)==='Approved').length;
   return `<div class="prow"><div><div class="ph-t"><h3>${esc(p.name)}</h3>${badge(p.status)}</div><p>${esc(p.desc)}</p><div class="meta" style="margin-top:6px"><span><b>${p.reqs.length}</b> requirements</span><span><b>${p.tc.length}</b> test cases</span><span><b>${done}/6</b> docs approved</span></div></div>
   <div><div class="prog-l"><span>Progress</span><span class="mono">${progress(p)}%</span></div><div class="bar"><div style="width:${progress(p)}%"></div></div><div class="note" style="margin-top:6px">Updated ${fd(p.updated)}</div></div>
-  ${btn('Open Project','open',{cls:'sec sm',x:p.id,icon:'arrow-right'})}</div>`;
+  <div class="row" style="gap:6px;flex-wrap:nowrap">${btn('','delProject',{cls:'danger sm only',x:p.id,icon:'trash-2',tip:'Delete project'})}${btn('Open Project','open',{cls:'sec sm',x:p.id,icon:'arrow-right'})}</div></div>`;
 }
 V.projects=()=>{
   const list=S.projects.filter(p=>match({n:p.name,d:p.desc,c:p.client},'proj')&&(!U.q.pst||p.status===U.q.pst));
@@ -584,7 +584,7 @@ V.projects=()=>{
   <div class="seg push"><button data-a="view" data-x="cards" aria-pressed="${U.view==='cards'}" title="Card view">${ic('layout-grid')}</button><button data-a="view" data-x="list" aria-pressed="${U.view==='list'}" title="List view">${ic('list')}</button></div></div>
   ${!list.length?`<div class="card">${empty('search-x','No projects match','Try another search or clear the status filter.')}</div>`:U.view==='cards'?`<div class="grid3">${list.map(projectCard).join('')}</div>`:
   `<div class="card"><div class="tw"><table><thead><tr><th>Project</th><th>Client</th><th>Type</th><th>Status</th><th>Requirements</th><th>Test cases</th><th>Progress</th><th>Last updated</th><th></th></tr></thead><tbody>
-  ${list.map(p=>`<tr><td><b>${esc(p.name)}</b><div class="note">${esc(p.desc)}</div></td><td>${esc(p.client)}</td><td>${esc(p.type)}</td><td>${badge(p.status)}</td><td class="mono">${p.reqs.length}</td><td class="mono">${p.tc.length}</td><td class="nw">${progress(p)}%</td><td class="nw">${fd(p.updated)}</td><td class="act">${btn('Open','open',{cls:'sec sm',x:p.id})}</td></tr>`).join('')}</tbody></table></div></div>`}`;
+  ${list.map(p=>`<tr><td><b>${esc(p.name)}</b><div class="note">${esc(p.desc)}</div></td><td>${esc(p.client)}</td><td>${esc(p.type)}</td><td>${badge(p.status)}</td><td class="mono">${p.reqs.length}</td><td class="mono">${p.tc.length}</td><td class="nw">${progress(p)}%</td><td class="nw">${fd(p.updated)}</td><td class="act">${btn('Open','open',{cls:'sec sm',x:p.id})}${btn('','delProject',{cls:'danger sm only',x:p.id,icon:'trash-2',tip:'Delete project'})}</td></tr>`).join('')}</tbody></table></div></div>`}`;
 };
 function nextBar(p){
   if(U.busy&&U.busy.pid===p.id)return '';
@@ -912,10 +912,10 @@ document.addEventListener('click',e=>{
     if(p.tcInfo){try{applyTc(p,await api.deleteTestCase(p.id,x))}catch(err){if(err.status!==404)return toast(err.message,'bad')}}else{p.tc=p.tc.filter(t=>t.id!==x);p.retired=(p.retired||[]).concat(x)}
     touched(p,'tc');log(p,'warn',`${x} deleted in ${p.name}; RTM recalculated`);save();render();toast(`${x} deleted. RTM coverage is now ${coverage(p).pct}%.`)},true);break;
   case 'reviewTc':api.reviewTestCases(p.id).then(r=>{const wasApproved=st(p,'tc')==='Approved';applyTc(p,r);if(wasApproved)touched(p,'tc');log(p,'info',`${ME()} marked the test cases as reviewed in ${p.name}`);save();render();toast('Test cases marked as reviewed. You can approve them now.')}).catch(err=>toast(err.message,'bad'));break;
-  case 'delProject':{closeModal();const pp=P();
+  case 'delProject':{closeModal();const pp=x?S.projects.find(z=>String(z.id)===String(x)):P();if(!pp)break; // from the Projects page (x) or from Project settings
     confirmBox(`Delete ${pp.name}?`,`${pp.name} and all its requirements, documents, versions and test cases are deleted. This cannot be undone.`,'Delete project',async()=>{
       try{await api.deleteProject(pp.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}
-      S.projects=S.projects.filter(z=>z.id!==pp.id);S.runs=S.runs.filter(z=>z.pid!==pp.id);S.activity=S.activity.filter(z=>z.pid!==pp.id);S.cur=S.projects.length?S.projects[0].id:null;S.r={page:'projects',tab:'overview'};save();render();toast(`${pp.name} deleted.`)},true);break}
+      S.projects=S.projects.filter(z=>z.id!==pp.id);S.runs=S.runs.filter(z=>z.pid!==pp.id);S.activity=S.activity.filter(z=>z.pid!==pp.id);if(String(S.cur)===String(pp.id))S.cur=S.projects.length?S.projects[0].id:null;S.r={page:'projects',tab:'overview'};save();render();toast(`${pp.name} deleted.`)},true);break}
   }
 });
 document.addEventListener('input',e=>{
