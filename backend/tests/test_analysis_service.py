@@ -1,5 +1,7 @@
 """Tests for running and saving a Requirement Analysis. A fake provider stands in for the real AI."""
 
+from datetime import datetime, timezone
+
 import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
@@ -8,7 +10,7 @@ from backend.app import models  # noqa: F401  (registers the tables)
 from backend.app.ai.base import AIUnavailableError
 from backend.app.ai.fake import FakeProvider
 from backend.app.db.session import enable_foreign_keys
-from backend.app.models import Analysis, Project, RequirementFile
+from backend.app.models import Analysis, Project, Question, QuestionStatus, Requirement, RequirementFile, RequirementOrigin
 from backend.app.services import analysis
 from backend.app.services.projects import ProjectNotFoundError
 
@@ -102,3 +104,78 @@ def test_deleting_the_project_deletes_its_analyses(session, project):
     session.delete(session.get(Project, project))
     session.commit()
     assert session.exec(select(Analysis)).all() == []
+
+
+def two_req_answer(**overrides):
+    answer = {
+        **AI_ANSWER,
+        "requirements": [
+            {"key": "R1", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
+             "status": "Confirmed", "source": "brd.txt"},
+            {"key": "R2", "module": "Pay", "title": "Payment methods", "description": "", "type": "Functional",
+             "status": "Needs clarification", "source": "brd.txt"},
+        ],
+        "questions": [{"requirement_key": "R2", "question": "Which cards are accepted?", "reason": "Missing.",
+                       "suggested_answer": "Visa"}],
+    }
+    answer.update(overrides)
+    return answer
+
+
+def rows(session, model, project_id):
+    return list(session.exec(select(model).where(model.project_id == project_id).order_by(model.code)).all())
+
+
+def test_run_fills_the_requirements_and_questions_tables(session, project):
+    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    reqs = rows(session, Requirement, project)
+    assert [(r.code, r.title, r.origin) for r in reqs] == [
+        ("REQ-001", "Add to cart", RequirementOrigin.AI), ("REQ-002", "Payment methods", RequirementOrigin.AI)]
+    questions = rows(session, Question, project)
+    assert [(q.code, q.requirement_code, q.status) for q in questions] == [("Q-01", "REQ-002", QuestionStatus.OPEN)]
+
+
+def test_rerun_replaces_ai_rows_without_unique_clashes(session, project):
+    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    analysis.run_analysis(session, project, FakeProvider(answer=AI_ANSWER))
+    assert [r.code for r in rows(session, Requirement, project)] == ["REQ-001"]
+    assert rows(session, Question, project) == []
+
+
+def test_rerun_keeps_answers_to_the_same_question(session, project):
+    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    q = rows(session, Question, project)[0]
+    q.answer, q.status, q.answered_at = "Visa and Mastercard", QuestionStatus.ANSWERED, datetime.now(timezone.utc)
+    session.add(q)
+    session.commit()
+
+    reworded = two_req_answer(questions=[{"requirement_key": "R2", "question": "  which CARDS are   accepted? ",
+                                          "reason": "", "suggested_answer": ""}])
+    analysis.run_analysis(session, project, FakeProvider(answer=reworded))
+    q = rows(session, Question, project)[0]
+    assert (q.answer, q.status) == ("Visa and Mastercard", QuestionStatus.ANSWERED)
+
+
+def test_rerun_keeps_manual_requirements_and_moves_a_clashing_code(session, project):
+    session.add(Requirement(project_id=project, code="REQ-002", title="Manual one", origin=RequirementOrigin.MANUAL))
+    session.commit()
+    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    reqs = {r.title: r.code for r in rows(session, Requirement, project)}
+    assert reqs == {"Add to cart": "REQ-001", "Payment methods": "REQ-002", "Manual one": "REQ-003"}
+
+
+def test_rerun_resets_approval(session, project):
+    p = session.get(Project, project)
+    p.requirements_approved_at = datetime.now(timezone.utc)
+    session.add(p)
+    session.commit()
+    analysis.run_analysis(session, project, FakeProvider(answer=AI_ANSWER))
+    assert session.get(Project, project).requirements_approved_at is None
+
+
+def test_failed_run_leaves_the_old_requirements_alone(session, project):
+    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    with pytest.raises(AIUnavailableError):
+        analysis.run_analysis(session, project, FakeProvider(error=AIUnavailableError("busy")))
+    assert len(rows(session, Requirement, project)) == 2
+    assert len(rows(session, Question, project)) == 1

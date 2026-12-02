@@ -2,6 +2,10 @@
 
 from .analysis import Analysis
 from .project import Project, ProjectStatus
+from .requirement import Question, QuestionStatus, Requirement, RequirementOrigin
 from .requirement_file import FileStatus, RequirementFile
 
-__all__ = ["Analysis", "Project", "ProjectStatus", "RequirementFile", "FileStatus"]
+__all__ = [
+    "Analysis", "FileStatus", "Project", "ProjectStatus", "Question", "QuestionStatus",
+    "Requirement", "RequirementFile", "RequirementOrigin",
+]

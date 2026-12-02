@@ -4,7 +4,7 @@ from collections.abc import Generator
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, create_engine
 
 from ..core.config import DATA_DIR, DATABASE_URL
 
@@ -26,11 +26,11 @@ enable_foreign_keys(engine)
 
 
 def init_db() -> None:
-    """Create the data folder and any missing tables."""
+    """Create the data folder and bring the database up to date (Alembic migrations)."""
     DATA_DIR.mkdir(exist_ok=True)
-    from .. import models  # noqa: F401  (importing registers the tables)
+    from .migrate import run_migrations
 
-    SQLModel.metadata.create_all(engine)
+    run_migrations()
 
 
 def get_session() -> Generator[Session, None, None]:
