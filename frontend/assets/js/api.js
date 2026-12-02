@@ -61,6 +61,14 @@ window.api = (() => {
     generatePlan: (projectId, notes) => request("POST", `/projects/${projectId}/test-plan`, { notes: notes || "" }),
     updatePlanSection: (projectId, key, body) => request("PUT", `/projects/${projectId}/test-plan/sections/${key}`, { body }),
     approvePlan: (projectId) => request("POST", `/projects/${projectId}/test-plan/approval`),
+    scenarioVersions: (projectId) => request("GET", `/projects/${projectId}/scenarios/versions`),
+    getScenarios: (projectId) => request("GET", `/projects/${projectId}/scenarios`),
+    generateScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios`),
+    addScenario: (projectId, data) => request("POST", `/projects/${projectId}/scenarios/items`, data),
+    updateScenario: (projectId, code, data) => request("PATCH", `/projects/${projectId}/scenarios/items/${code}`, data),
+    deleteScenario: (projectId, code) => request("DELETE", `/projects/${projectId}/scenarios/items/${code}`),
+    reviewScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/review`),
+    approveScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/approval`),
     questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);

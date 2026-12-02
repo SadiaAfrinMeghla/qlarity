@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 10: the QA Test Plan Agent drafts a 17-section plan (frontend and backend) from approved requirements.**
+**Chunk 11: the Test Scenario Agent drafts scenarios from the approved requirements and QA plan, each linked to its requirements.**
 
 ## Run it locally
 
@@ -75,8 +75,8 @@ qlarity/
 | 8 | Requirement Analysis Agent | Done |
 | 9 | Clarifications and approval on the server | Done |
 | 10 | QA Planning Agent | Done |
-| 11 | Test Scenario Agent | Next |
-| 12 | Test Case Generation Agent | |
+| 11 | Test Scenario Agent | Done |
+| 12 | Test Case Generation Agent | Next |
 | 13 | RTM and Markdown/Excel export | |
 | 14 | Version history and change impact (Needs Review) | |
 | 15 | Tests, screenshots and documentation | |
@@ -183,6 +183,29 @@ the approved requirements, the answered clarifications and the planning notes. T
 (people, dates, environments, effort) are written as "To be confirmed". Any requirement code in the plan that does
 not exist in the project is listed as a warning. If the requirements are approved again later, the plan is marked
 as needing review and cannot be approved until it is regenerated.
+
+### Test scenarios
+
+All under `/api/projects/{id}/scenarios`:
+
+| Method | URL | Description |
+|---|---|---|
+| POST | `` | Generate scenarios with the AI (201). Refused (409) until the requirements and the QA plan are approved |
+| GET | `` | The current set, including `needs_review`, `review_reasons`, `warnings` and `uncovered` |
+| GET | `/versions` | Every version, newest first (an empty list if there are none yet) |
+| POST | `/items` | Add a scenario by hand (201) |
+| PATCH | `/items/{code}` | Edit a scenario. A draft changes in place; editing an approved set saves a new draft version |
+| DELETE | `/items/{code}` | Delete a scenario |
+| POST | `/review` | Mark the scenarios as reviewed after the requirements or plan changed |
+| POST | `/approval` | Approve the current set |
+
+Each scenario links to one or more requirements. A link saves the REQ code, the requirement title at that time and
+the requirements baseline, so the server can tell when a linked requirement was renamed or deleted. The AI uses
+only the approved requirements, the answered clarifications and the approved plan. Requirement codes that do not
+exist are dropped and reported as warnings, and requirements without any scenario are listed in `uncovered`.
+When the requirements or the plan are approved again, the set needs review: each changed link must be checked and
+saved before **Mark as reviewed** works, and the set cannot be approved until then. If nothing changed, the review
+is refused.
 
 ## Development
 

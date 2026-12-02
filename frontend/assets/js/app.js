@@ -198,6 +198,30 @@ async function runPlan(p){
     toast(`${DOCS.plan[0]} v${v.v} generated as Draft. Review it before approving.`+(r.warnings.length?' Check the warnings at the top.':''),r.warnings.length?'warn':undefined);
   }catch(err){U.busy=null;render();toast(err.message,'bad')}
 }
+/* Test Scenarios: the server keeps every version and checks each requirement link */
+function applyScen(p,r){
+  p.scen=r.scenarios.map(s=>({id:s.code,req:s.requirements.map(l=>l.code).join(', '),module:s.module,title:s.title,desc:s.description,type:s.type,pri:s.priority,links:s.requirements}));
+  p.scenInfo={version:r.version,status:r.status,warnings:r.warnings,uncovered:r.uncovered,reasons:r.review_reasons,provider:r.provider,model:r.model};
+  p.nr.scen=r.needs_review;
+}
+async function loadScen(p){
+  const versions=await api.scenarioVersions(p.id); // an empty list (not a 404) when there are no scenarios yet
+  if(!versions.length)return;
+  const r=await api.getScenarios(p.id);applyScen(p,r);
+  if(!cur(p,'scen'))newVersion(p,'scen');
+  if(r.status==='Approved')cur(p,'scen').st='Approved';
+}
+async function runScen(p){
+  const t0=Date.now();U.busy={pid:p.id,k:'scen'};render();
+  try{
+    const r=await api.generateScenarios(p.id);
+    applyScen(p,r);newVersion(p,'scen');
+    const v=cur(p,'scen');log(p,'gen',`Test Scenario Agent generated ${p.scen.length} scenarios for ${p.name}`);
+    S.runs.unshift({id:uid(),agent:AGENT.scen,pid:p.id,date:now(),status:'Success',doc:DOCS.scen[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${r.provider} · ${r.model}`});
+    U.busy=null;save();render();
+    const gaps=r.warnings.length;toast(`${p.scen.length} test scenarios generated as Draft.`+(gaps?' Check the coverage warnings at the top.':''),gaps?'warn':undefined);
+  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+}
 async function runAnalyze(p){
   const t0=Date.now();U.busy={pid:p.id,k:'analyze'};render();
   try{
@@ -359,6 +383,7 @@ function runAgent(p,k){
   const go=()=>{
     if(k==='analyze')return runAnalyze(p);
     if(k==='plan')return runPlan(p);
+    if(k==='scen')return runScen(p);
     U.busy={pid:p.id,k};render();
     const t0=Date.now();
     setTimeout(()=>{
@@ -385,6 +410,7 @@ function approveDoc(p,k){
   const g=approveGate(p,k);if(g)return toast(g,'warn');const c=cur(p,k);
   confirmBox(`Approve ${DOCS[k][0]} v${c.v}?`,`You are approving as ${ME()}. Only a person can approve QA documents; the AI only drafts them.`,'Approve',async()=>{
     if(k==='plan'&&p.planInfo){try{applyPlan(p,await api.approvePlan(p.id))}catch(err){return toast(err.message,'bad')}}
+    if(k==='scen'&&p.scenInfo){try{applyScen(p,await api.approveScenarios(p.id))}catch(err){return toast(err.message,'bad')}}
     c.st='Approved';c.appBy=ME();c.date=now();p.nr[k]=false;p.updated=now();
     if(k==='tc'&&cur(p,'rtm')){const r=cur(p,'rtm');r.content=toMd(p,'rtm')}
     if(steps(p).every(s=>s[1]==='Completed'))p.status='Completed';
@@ -606,13 +632,15 @@ T.plan=p=>{
 };
 T.scen=p=>{
   const c=cur(p,'scen'),g=gate(p,'scen');
-  const bk=broken(p).scen,top=(g?gateBox(g):p.nr.scen?gateBox('Requirements changed after these scenarios were generated. Review and approve them again.','red'):'')+(bk.length?gateBox(`${bk.join(', ')} link${bk.length>1?'':'s'} to a deleted requirement. Edit ${bk.length>1?'them':'it'} to pick an existing REQ ID, or delete ${bk.length>1?'them':'it'}.`,'red'):'');
+  const info=p.scenInfo,review=info&&p.nr.scen?gateBox(`<b>These scenarios need review.</b><ul style="margin:6px 0 8px 18px">${info.reasons.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>Open each scenario with a changed link, check it, and save it. Then ${btn('Mark as reviewed','reviewScen',{cls:'sec sm',icon:'check'})}`,'red'):'';
+  const gaps=info&&!review&&(info.uncovered.length||info.warnings.length)?gateBox(`Check coverage: ${[...new Set([...info.uncovered.map(c=>`${c} has no scenario.`),...info.warnings])].map(esc).join(' ')}`):'';
+  const bk=broken(p).scen,top=(g?gateBox(g):info?review+gaps:p.nr.scen?gateBox('Requirements changed after these scenarios were generated. Review and approve them again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} link${bk.length>1?'':'s'} to a deleted requirement. Edit ${bk.length>1?'them':'it'} to pick an existing REQ ID, or delete ${bk.length>1?'them':'it'}.`,'red'):'');
   if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('list-tree','No test scenarios yet','Scenarios are generated per module from the approved requirements and QA Test Plan.',btn('Generate Test Scenarios','run',{cls:'ai',x:'scen',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
   const mods=[...new Set(p.scen.map(s=>s.module))],list=p.scen.filter(s=>match(s,'sc')&&(!U.q.smod||s.module===U.q.smod)&&(!U.q.styp||s.type===U.q.styp)),show=mods.filter(m=>list.some(s=>s.module===m));
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>Test Scenarios <span class="note">(${p.scen.length})</span></h2>${docActions(p,'scen',{extra:btn('Regenerate','run',{cls:'ai',x:'scen',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
   <div class="toolbar">${searchBox('sc','Search scenarios')}${sel('smod',mods,'Module')}${sel('styp',['Positive','Negative','Boundary','Edge Case'],'Type')}<span class="push">${btn('Add scenario','editScen',{cls:'sec',icon:'plus'})}</span></div>
   ${show.map(m=>`<div class="blk"><h3>${esc(m)} <span class="note" style="font-weight:400">${list.filter(s=>s.module===m).length} scenarios</span></h3><div class="tw"><table><thead><tr><th>Scenario ID</th><th>REQ ID</th><th>Title</th><th>Description</th><th>Test Type</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>
-  ${list.filter(s=>s.module===m).map(s=>`<tr><td class="nw"><b>${s.id}</b></td><td class="nw">${esc(s.req)}${bk.includes(s.id)?'<br>'+brokenBadge:''}</td><td>${esc(s.title)}</td><td>${esc(s.desc)}</td><td>${badge(s.type)}</td><td>${badge(s.pri)}</td><td>${badge(c.st)}</td><td class="act">${btn('','editScen',{cls:'sec sm only',x:s.id,icon:'pencil',tip:'Edit'})}${btn('','delScen',{cls:'danger sm only',x:s.id,icon:'trash-2',tip:'Delete'})}</td></tr>`).join('')}</tbody></table></div></div>`).join('')||empty('search-x','No scenarios match','Clear the search or filters.')}</div>`;
+  ${list.filter(s=>s.module===m).map(s=>`<tr><td class="nw"><b>${s.id}</b></td><td class="nw">${esc(s.req)}${(s.links||[]).filter(l=>l.state!=='ok').map(l=>`<br><span class="badge ${l.state==='missing'?'b-bad':'b-warn'}" title="${l.state==='missing'?esc(l.code)+' no longer exists':esc(l.code)+' was “'+esc(l.title)+'”, now “'+esc(l.current_title)+'”'}">${l.state==='missing'?esc(l.code)+' deleted':esc(l.code)+' changed'}</span>`).join('')}${!s.links&&bk.includes(s.id)?'<br>'+brokenBadge:''}</td><td>${esc(s.title)}</td><td>${esc(s.desc)}</td><td>${badge(s.type)}</td><td>${badge(s.pri)}</td><td>${badge(c.st)}</td><td class="act">${btn('','editScen',{cls:'sec sm only',x:s.id,icon:'pencil',tip:'Edit'})}${btn('','delScen',{cls:'danger sm only',x:s.id,icon:'trash-2',tip:'Delete'})}</td></tr>`).join('')}</tbody></table></div></div>`).join('')||empty('search-x','No scenarios match','Clear the search or filters.')}</div>`;
 };
 T.tc=p=>{
   const c=cur(p,'tc'),g=gate(p,'tc');
@@ -840,7 +868,10 @@ document.addEventListener('click',e=>{
   case 'editReq':U.modal={kind:'req',pid:p.id,id:x};renderModal();break;
   case 'delReq':{const id=x;closeModal();confirmBox(`Delete ${id}?`,'Linked scenarios and test cases keep their IDs but lose coverage for this requirement. Linked documents will be marked Needs Review.','Delete',async()=>{try{await api.deleteRequirement(p.id,id)}catch(err){if(err.status!==404)return toast(err.message,'bad')}p.reqs=p.reqs.filter(r=>r.id!==id);reqChanged(p,`${id} deleted`);save();render()},true);break}
   case 'editScen':U.modal={kind:'scen',pid:p.id,id:x};renderModal();break;
-  case 'delScen':confirmBox(`Delete ${x}?`,`Test cases linked to ${x} stay, but will point to a missing scenario. This creates a new Draft version if the scenarios were approved.`,'Delete',()=>{p.scen=p.scen.filter(s=>s.id!==x);touched(p,'scen');log(p,'info',`${x} deleted in ${p.name}`);save();render();toast(`${x} deleted.`)},true);break;
+  case 'delScen':confirmBox(`Delete ${x}?`,`Test cases linked to ${x} stay, but will point to a missing scenario. This creates a new Draft version if the scenarios were approved.`,'Delete',async()=>{
+    if(p.scenInfo){try{applyScen(p,await api.deleteScenario(p.id,x))}catch(err){if(err.status!==404)return toast(err.message,'bad')}}else p.scen=p.scen.filter(s=>s.id!==x);
+    touched(p,'scen');log(p,'info',`${x} deleted in ${p.name}`);save();render();toast(`${x} deleted.`)},true);break;
+  case 'reviewScen':api.reviewScenarios(p.id).then(r=>{const wasApproved=st(p,'scen')==='Approved';applyScen(p,r);if(wasApproved)touched(p,'scen');log(p,'info',`${ME()} marked the scenarios as reviewed in ${p.name}`);save();render();toast('Scenarios marked as reviewed. You can approve them now.')}).catch(err=>toast(err.message,'bad'));break;
   case 'editTc':U.modal={kind:'tc',pid:p.id,id:x};renderModal();break;
   case 'delTc':confirmBox(`Delete ${x}?`,'The RTM recalculates immediately. The ID will not be reused.','Delete',()=>{p.tc=p.tc.filter(t=>t.id!==x);p.retired=(p.retired||[]).concat(x);touched(p,'tc');log(p,'warn',`${x} deleted in ${p.name}; RTM recalculated`);save();render();toast(`${x} deleted. RTM coverage is now ${coverage(p).pct}%.`)},true);break;
   case 'delProject':{closeModal();const pp=P();
@@ -895,7 +926,11 @@ document.addEventListener('submit',async e=>{
   if(f.id==='scenForm'){const rs=[...f.querySelectorAll('[name=sreq]:checked')].map(c=>c.value);
     if(!rs.length){m.err='Link the scenario to at least one REQ ID.';renderModal();return}if(!v('stl')){m.err='Title is required.';renderModal();return}
     const o={req:rs.join(', '),module:p.reqs.find(r=>r.id===rs[0]).module,title:v('stl'),desc:v('sds'),type:$('sty').value,pri:$('spr').value};
-    let id=m.id;if(id)Object.assign(p.scen.find(s=>s.id===id),o);else{id=nextId(p.scen,'TS-');p.scen.push(Object.assign({id},o))}
+    let id=m.id;
+    if(p.scenInfo){const body={requirement_codes:rs,module:o.module,title:o.title,description:o.desc,type:o.type,priority:o.pri};
+      try{const r=id?await api.updateScenario(p.id,id,body):await api.addScenario(p.id,body);if(!id)id=r.scenarios[r.scenarios.length-1].code;applyScen(p,r)}
+      catch(err){m.err=err.message;renderModal();return}}
+    else if(id)Object.assign(p.scen.find(s=>s.id===id),o);else{id=nextId(p.scen,'TS-');p.scen.push(Object.assign({id},o))}
     closeModal();touched(p,'scen');log(p,'info',`${ME()} ${m.id?'edited':'added'} ${id} in ${p.name}`);save();render();toast(`${id} saved.`);return}
   if(f.id==='tcForm'){const rs=[...f.querySelectorAll('[name=treq]:checked')].map(c=>c.value);
     if(!rs.length){m.err='Select at least one REQ ID in Stories covered.';renderModal();return}if(!$('tts').value){m.err='Select the test scenario.';renderModal();return}if(!v('ttl')){m.err='Test case title is required.';renderModal();return}
@@ -916,7 +951,7 @@ async function loadProjects(){
     const ids=new Set(S.projects.map(p=>String(p.id)));
     S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
     S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
-    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p);await loadPlan(p)}));
+    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p);await loadPlan(p);await loadScen(p)}));
     if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
   }catch(e){U.err=e.message}
   U.loading=false;save();render();

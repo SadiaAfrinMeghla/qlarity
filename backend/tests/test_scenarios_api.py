@@ -187,6 +187,15 @@ def test_reviewing_an_approved_set_makes_a_new_draft(client, project, ai):
     assert (reviewed["version"], reviewed["status"], reviewed["needs_review"]) == (2, "Draft", False)
 
 
+def test_review_is_refused_when_nothing_changed(client, project, ai):
+    client.post(url(project))
+    client.post(url(project, "/approval"))
+    response = client.post(url(project, "/review"))
+    assert response.status_code == 409 and "Nothing to review" in response.json()["detail"]
+    current = client.get(url(project)).json()
+    assert (current["version"], current["status"]) == (1, "Approved")  # the approval is untouched
+
+
 def test_deleted_requirement_is_flagged_as_missing(client, project, ai):
     client.post(url(project))
     client.delete(f"/api/projects/{project}/requirements/REQ-001")

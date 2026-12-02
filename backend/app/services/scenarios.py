@@ -166,7 +166,12 @@ def mark_reviewed(session: Session, project_id: int) -> ScenarioSet:
     project = get_project(session, project_id)
     plan = _approved_plan_blocker(session, project)
     current = latest_set(session, project_id)
-    links = [link for s in describe(session, current)["scenarios"] for link in s["requirements"]]
+    details = describe(session, current)
+    if not details["needs_review"]:
+        raise ScenarioBlockedError(
+            "Nothing to review: these scenarios already match the current plan and requirements."
+        )
+    links = [link for s in details["scenarios"] for link in s["requirements"]]
     unresolved = sorted({link["code"] for link in links if link["state"] != "ok"})
     if unresolved:
         raise ScenarioBlockedError(
