@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 9: requirements, clarification answers and approval are stored on the server and shared by every browser.**
+**Hardening done: stable requirement codes, verified source quotes, clarification exports, ruff in CI.**
 
 ## Run it locally
 
@@ -74,7 +74,7 @@ qlarity/
 | 7 | Gemini connection with validated JSON output | Done |
 | 8 | Requirement Analysis Agent | Done |
 | 9 | Clarifications and approval on the server | Done |
-| 10 | QA Planning Agent | |
+| 10 | QA Planning Agent | Next |
 | 11 | Test Scenario Agent | |
 | 12 | Test Case Generation Agent | |
 | 13 | RTM and Markdown/Excel export | |
@@ -137,6 +137,8 @@ The agent returns requirements (REQ-001…), missing details, vague statements, 
 clarification questions (Q-01…). IDs are assigned by the server, not the AI. Every requirement marked
 "Needs clarification" or "Vague" is guaranteed at least one question.
 Input is limited to 150,000 characters. No readable text or too much text returns 422 without calling the AI.
+Each requirement includes a `quote`: the exact sentence it came from. A quote is kept only if it really appears
+in the documents, so the AI cannot present invented text as evidence.
 
 **Known limit:** document version history (v1, v2, approved by…) is still stored in each browser.
 A second browser rebuilds it as v1. Chunk 14 moves it to the server.
@@ -157,19 +159,30 @@ All under `/api/projects/{id}`:
 | GET | `/requirements/approval` | Whether the requirements can be approved, and why not |
 | POST | `/requirements/approval` | Approve (409 if any question is open) |
 | DELETE | `/requirements/approval` | Reopen approved requirements |
+| GET | `/questions/export.xlsx` | Download all questions as an Excel file (to send to a BA or client) |
+| GET | `/questions/export.txt` | The open questions as email-ready text |
 
 Rules enforced by the server: requirements can be approved only after every clarification question is answered.
 Any change to requirements or answers clears the approval. Re-running the analysis keeps manual requirements and
 any answer whose question has the same wording.
 
-## Tests
+## Development
 
-From the project root, with the virtual environment active:
+Install the app plus the developer tools (pytest, ruff):
 
 ```powershell
-pip install -r backend/requirements.txt
-pytest -q
+pip install -r backend/requirements-dev.txt
 ```
+
+Before every commit, run the same checks as CI:
+
+```powershell
+ruff check .           # lint: likely bugs, security issues, import order
+ruff format .          # format the code (CI runs `ruff format --check .`)
+pytest -q              # all tests
+```
+
+Tip: install the **Ruff** extension in VS Code and turn on Format On Save.
 
 ## Database migrations (Alembic)
 
