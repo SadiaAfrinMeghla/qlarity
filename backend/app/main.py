@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, text
 
-from .api import ai, analysis, clarifications, projects, requirement_files, test_plans
+from .api import ai, analysis, clarifications, projects, requirement_files, scenarios, test_plans
 from .core.config import FRONTEND_DIR
 from .db.session import get_session, init_db
 
@@ -40,6 +40,7 @@ app.include_router(ai.router)
 app.include_router(analysis.router)
 app.include_router(clarifications.router)
 app.include_router(test_plans.router)
+app.include_router(scenarios.router)
 
 # Serve the web UI. Mounted last so /api routes and /docs are matched first.
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
