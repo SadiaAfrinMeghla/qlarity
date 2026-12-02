@@ -8,7 +8,7 @@ AI agents draft each document. A person reviews and approves every one, and each
 
 ## Current status
 
-**Chunk 6: requirement files (PDF, DOCX, TXT) are uploaded to the server and their text is extracted.**
+**Chunk 7: switchable AI model layer, with Gemini (free tier) as the first provider.**
 
 ## Run it locally
 
@@ -71,8 +71,8 @@ qlarity/
 | 5A | Project API | Done |
 | 5B | Connect the UI to the API | Done |
 | 6 | File upload and text extraction (TXT, DOCX, PDF) | Done |
-| 7 | Gemini connection with validated JSON output | Next |
-| 8 | Requirement Analysis Agent | |
+| 7 | Gemini connection with validated JSON output | Done |
+| 8 | Requirement Analysis Agent | Next |
 | 9 | Clarifications and approval on the server | |
 | 10 | QA Planning Agent | |
 | 11 | Test Scenario Agent | |
@@ -134,3 +134,28 @@ From the project root, with the virtual environment active:
 pip install -r backend/requirements.txt
 pytest -q
 ```
+
+## AI setup
+
+Qlarity talks to AI models through one interface, so the model can be switched in settings.
+The first provider is Google Gemini (free tier).
+
+1. Get a free API key from Google AI Studio.
+2. Copy `.env.example` to `.env` and fill in:
+   ```
+   GEMINI_API_KEY=your-key
+   AI_PROVIDER=gemini
+   GEMINI_MODEL=gemini-3.5-flash-lite
+   ```
+   Flash-Lite models are fast and usually less busy on the free tier. Check AI Studio for current model ids.
+3. Restart the server and check the connection at http://localhost:8000/docs:
+   - `GET /api/ai/status` shows the provider and model, and whether a key is set (never the key).
+   - `POST /api/ai/test` makes one small real call.
+
+If Google is busy, Qlarity retries twice (after 2 and 5 seconds) before showing an error.
+A used-up quota (429) is not retried.
+
+**Keep your key private.** `.env` is ignored by Git. Never put the key in any other file, chat or screenshot.
+
+**Data note:** on Gemini's free tier, Google may use what you send to improve its products.
+Use sample or public requirements, not confidential company documents.
