@@ -27,6 +27,7 @@ class Requirement(SQLModel, table=True):
     type: str = "Functional"  # Functional or Non-functional
     status: str = "Needs clarification"  # Confirmed, Needs clarification or Vague
     source: str = ""
+    quote: str = Field(default="", sa_column_kwargs={"server_default": ""})  # exact sentence it came from
     origin: RequirementOrigin = RequirementOrigin.AI
     created_at: datetime = Field(default_factory=utc_now)
 

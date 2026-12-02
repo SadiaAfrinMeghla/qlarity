@@ -156,12 +156,25 @@ def test_rerun_keeps_answers_to_the_same_question(session, project):
     assert (q.answer, q.status) == ("Visa and Mastercard", QuestionStatus.ANSWERED)
 
 
-def test_rerun_keeps_manual_requirements_and_moves_a_clashing_code(session, project):
+def test_manual_requirement_keeps_its_code_and_ai_codes_skip_it(session, project):
     session.add(Requirement(project_id=project, code="REQ-002", title="Manual one", origin=RequirementOrigin.MANUAL))
     session.commit()
-    analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
-    reqs = {r.title: r.code for r in rows(session, Requirement, project)}
-    assert reqs == {"Add to cart": "REQ-001", "Payment methods": "REQ-002", "Manual one": "REQ-003"}
+    saved = analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
+    codes = {r.title: r.code for r in rows(session, Requirement, project)}
+    assert codes == {"Add to cart": "REQ-001", "Manual one": "REQ-002", "Payment methods": "REQ-003"}
+    # every reference follows the new code: the question, and the saved analysis the screens read
+    assert [q.requirement_code for q in rows(session, Question, project)] == ["REQ-003"]
+    assert [r["id"] for r in saved.result["requirements"]] == ["REQ-001", "REQ-003"]
+    assert saved.result["questions"][0]["req"] == "REQ-003"
+
+
+def test_whole_document_references_are_not_renumbered(session, project):
+    session.add(Requirement(project_id=project, code="REQ-001", title="Manual", origin=RequirementOrigin.MANUAL))
+    session.commit()
+    answer = two_req_answer(questions=[{"requirement_key": "", "question": "Which browsers?", "reason": "",
+                                        "suggested_answer": ""}])
+    saved = analysis.run_analysis(session, project, FakeProvider(answer=answer))
+    assert saved.result["questions"][0]["req"] == "—"
 
 
 def test_rerun_resets_approval(session, project):

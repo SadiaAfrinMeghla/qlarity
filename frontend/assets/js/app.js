@@ -154,13 +154,13 @@ function applyAnalysis(p,r){
   const used=p.files.filter(f=>f.status==='Ready').map(f=>f.name).concat(p.pasted.trim()?['pasted text']:[]);
   p.analysis={objective:r.objective,functions:r.functions||[],summary:r.summary,missing:pairs(r.missing),vague:pairs(r.vague),conflicts:pairs(r.conflicts),edges:pairs(r.edge_cases),source:used.join(' + ')||'—'};
   const manual=(p.reqs||[]).filter(x=>x.source==='Manual entry'),old=p.qs||[];
-  p.reqs=r.requirements.map(x=>({id:x.id,module:x.module,title:x.title,desc:x.description,type:x.type,status:x.status,source:x.source}));
+  p.reqs=r.requirements.map(x=>({id:x.id,module:x.module,title:x.title,desc:x.description,type:x.type,status:x.status,source:x.source,quote:x.quote||''}));
   manual.forEach(m=>{if(p.reqs.some(x=>x.id===m.id))m.id=nextId(p.reqs,'REQ-');p.reqs.push(m)});
   const mod=id=>(p.reqs.find(x=>x.id===id)||{}).module||'General';
   p.qs=r.questions.map(q=>{const o=old.find(z=>z.q===q.question);return {id:q.id,req:q.req,module:mod(q.req),q:q.question,reason:q.reason,sample:q.suggested_answer,answer:o?o.answer:'',status:o&&o.answer?'Answered':'Open'}});
 }
 /* Requirements, questions and approval live on the server; this copies them into the project shown on screen */
-const reqFromApi=r=>({id:r.code,module:r.module,title:r.title,desc:r.description,type:r.type,status:r.status,source:r.source});
+const reqFromApi=r=>({id:r.code,module:r.module,title:r.title,desc:r.description,type:r.type,status:r.status,source:r.source,quote:r.quote||''});
 async function loadWorkspace(p,makeDocs=true){
   const ap=await api.approvalStatus(p.id);
   if(!ap.requirements)return; // not analysed on the server yet: leave what is on screen alone
@@ -544,7 +544,7 @@ T.requirements=p=>{
   <div class="blk"><div class="blk-h"><h3>${ic('list')}B. Requirement Inventory</h3>${btn('Add requirement','editReq',{cls:'sec sm',icon:'plus'})}</div>
    <div class="tools" style="margin-bottom:12px">${searchBox('req','Search requirements')}${sel('rmod',mods,'Module')}${sel('rst',['Confirmed','Needs clarification','Vague','Assumption'],'Status')}</div>
    <div class="tw"><table><thead><tr><th>REQ ID</th><th>Module</th><th>Requirement Title</th><th>Description</th><th>Type</th><th>Status</th><th>Source</th><th></th></tr></thead><tbody>
-   ${list.map(r=>`<tr><td class="nw"><b>${r.id}</b></td><td>${esc(r.module)}</td><td>${esc(r.title)}</td><td>${esc(r.desc)}${r.note?`<div class="note">Clarified: ${esc(r.note)}</div>`:''}</td><td>${badge(r.type)}</td><td>${badge(r.status)}</td><td class="note">${esc(r.source)}</td><td class="act">${btn('Edit','editReq',{cls:'sec sm',x:r.id,icon:'pencil'})}</td></tr>`).join('')||`<tr><td colspan="8">${empty('search-x','No requirements match','Clear the search or filters.')}</td></tr>`}</tbody></table></div>
+   ${list.map(r=>`<tr><td class="nw"><b>${r.id}</b></td><td>${esc(r.module)}</td><td>${esc(r.title)}</td><td>${esc(r.desc)}${r.quote?`<blockquote class="quote" title="Exact text from the source document">${esc(r.quote)}</blockquote>`:''}${r.note?`<div class="note">Clarified: ${esc(r.note)}</div>`:''}</td><td>${badge(r.type)}</td><td>${badge(r.status)}</td><td class="note">${esc(r.source)}</td><td class="act">${btn('Edit','editReq',{cls:'sec sm',x:r.id,icon:'pencil'})}</td></tr>`).join('')||`<tr><td colspan="8">${empty('search-x','No requirements match','Clear the search or filters.')}</td></tr>`}</tbody></table></div>
    <p class="note" style="margin-top:8px">Confirmed = stated in the source. Needs clarification / Vague = linked to a question below. The agent never adds requirements that are not in the source; open points become questions, not assumptions.</p></div>
   <div class="blk"><h3>${ic('circle-help')}C. Missing Information</h3>${L(a.missing)}</div>
   <div class="blk"><h3>${ic('cloud-fog')}D. Vague Statements</h3>${L(a.vague)}</div>
@@ -557,6 +557,7 @@ T.clarify=p=>{
   if(!p.analysis)return `<div class="card">${empty('message-circle-question','No clarification questions yet','Questions appear after the Requirement Analysis Agent runs.',btn('Go to Requirements','tab',{x:'requirements',icon:'arrow-right'}))}</div>`;
   const n=p.qs.length,o=openQ(p),list=p.qs.filter(q=>(!U.q.qst||q.status===U.q.qst)&&match(q,'qq'));
   return `<div class="kpis" style="--n:4">${kpi('Total Questions',n,'message-circle-question')}${kpi('Answered',n-o,'circle-check',{tone:'ok'})}${kpi('Remaining',o,'circle-dashed',{tone:o?'warn':''})}${kpi('Progress',(n?Math.round((n-o)/n*100):0)+'%','gauge',{extra:`<div class="bar"><div style="width:${n?(n-o)/n*100:0}%;background:var(--ok)"></div></div>`})}</div>
+  ${n?`<div class="row" style="justify-content:flex-end;gap:8px;margin:12px 0 4px">${btn('Export to Excel','exportQs',{cls:'sec sm',icon:'file-spreadsheet'})}${btn('Copy as email','emailQs',{cls:'sec sm',icon:'mail'})}</div>`:''}
   ${p.reqApproved?gateBox(`Requirements were approved. Answers are locked. <button class="lnk" data-a="reopenReq">Reopen requirements</button> to change them; linked documents will be marked Needs Review.`,'okk'):o?gateBox(`QA Planning is blocked: ${o} question${o>1?'s are':' is'} still open. Answer every question, then approve the requirements.`):gateBox('All questions are answered. Approve the requirements to unlock QA Planning.','info')}
   <div class="card"><div class="toolbar">${searchBox('qq','Search questions')}${sel('qst',['Open','Answered'],'Status')}<span class="push">${btn('Approve Requirements','approveReq',{cls:'ok',icon:'badge-check',why:gate(p,'approveReq')})}</span></div>
   ${list.map(q=>{const lock=p.reqApproved||q.status==='Answered';return `<div class="qcard"><div class="qh"><div class="row"><b>${q.id}</b><span class="tag">${q.req}</span><span class="tag">${esc(q.module)}</span></div>${badge(q.status)}</div>
@@ -791,6 +792,8 @@ document.addEventListener('click',e=>{
   case 'sampleText':p.pasted=SAMPLE_TEXT;if(p.status==='Not Started')p.status='In Progress';save();render();toast('Sample requirement text loaded.');break;
   case 'saveAns':save();toast(`Answer for ${x} saved. It stays Open until you mark it answered.`);break;
   case 'sampleAns':{const q=p.qs.find(z=>z.id===x);q.answer=q.sample;save();render();$('ans-'+x)&&$('ans-'+x).focus();break}
+  case 'exportQs':window.location.href=api.questionsExcelUrl(p.id);toast('Downloading the clarification questions as Excel.');break;
+  case 'emailQs':api.questionsEmail(p.id).then(t=>copyText(t,'Email text copied. Paste it into your mail app.')).catch(err=>toast(err.message,'bad'));break;
   case 'markAns':{const q=p.qs.find(z=>z.id===x);if(!q.answer.trim()){toast(`Write an answer for ${x} first.`,'bad');$('ans-'+x).focus();return}
     const was=p.reqApproved;api.answerQuestion(p.id,x,q.answer).then(r=>{q.answer=r.answer;q.status=r.status;if(was)reqChanged(p,`${x} answer changed`);log(p,'info',`${ME()} answered ${x} (${q.req}) in ${p.name}`);save();render();toast(openQ(p)?`${x} answered. ${openQ(p)} remaining.`:'All questions answered. You can approve the requirements now.')}).catch(err=>toast(err.message,'bad'));break}
   case 'editAns':{const q=p.qs.find(z=>z.id===x);api.reopenQuestion(p.id,x).then(()=>{q.status='Open';save();render();$('ans-'+x)&&$('ans-'+x).focus()}).catch(err=>toast(err.message,'bad'));break}

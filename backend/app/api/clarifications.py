@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
 from sqlmodel import Session
 
 from ..db.session import get_session
@@ -44,6 +44,30 @@ def list_questions(project_id: DbId, session: Session = Depends(get_session)):
         return service.list_questions(session, project_id)
     except ProjectNotFoundError as error:
         raise _not_found(error)
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/questions/export.xlsx", summary="Download the questions as an Excel file", responses=NOT_FOUND,
+            response_class=Response)
+def export_questions_xlsx(project_id: DbId, session: Session = Depends(get_session)):
+    """Every question with its answer and status, to send to a BA or client."""
+    try:
+        content, filename = service.export_questions(session, project_id, "xlsx")
+    except ProjectNotFoundError as error:
+        raise _not_found(error)
+    return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@router.get("/questions/export.txt", summary="The open questions as email-ready text", responses=NOT_FOUND,
+            response_class=Response)
+def export_questions_email(project_id: DbId, session: Session = Depends(get_session)):
+    try:
+        content, _ = service.export_questions(session, project_id, "email")
+    except ProjectNotFoundError as error:
+        raise _not_found(error)
+    return Response(content, media_type="text/plain; charset=utf-8")
 
 
 @router.put("/questions/{code}/answer", response_model=QuestionRead, summary="Save an answer", responses=NOT_FOUND)

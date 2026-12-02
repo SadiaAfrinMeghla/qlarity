@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..models.requirement import Question, QuestionStatus, Requirement, RequirementOrigin
+from . import exports
 from .projects import get_project
 
 
@@ -147,6 +148,18 @@ def delete_requirement(session: Session, project_id: int, code: str) -> None:
     session.delete(requirement)
     _clear_approval(session, project_id)
     session.commit()
+
+
+def export_questions(session: Session, project_id: int, kind: str) -> tuple[bytes | str, str]:
+    """The questions as an Excel workbook ("xlsx") or an email-ready text ("email"), with a file name."""
+    project = get_project(session, project_id)
+    questions = list_questions(session, project_id)
+    requirements = list_requirements(session, project_id)
+    if kind == "xlsx":
+        return exports.questions_workbook(project, questions, requirements), exports.safe_filename(
+            project.name, "clarifications.xlsx")
+    return exports.questions_email(project, questions, requirements), exports.safe_filename(
+        project.name, "clarifications-email.txt")
 
 
 def _blocker(requirements: list[Requirement], open_count: int, project: Project) -> str | None:

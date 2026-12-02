@@ -321,6 +321,7 @@ td.act .btn+.btn,td.act .tip+.btn,td.act .btn+.tip,td.act .tip+.tip{margin-left:
 .seg button+button{border-left:1px solid var(--line)}
 .seg button[aria-pressed=true]{background:var(--tint);color:var(--blue)}
 .note{font-size:12px;color:var(--mute)}
+.quote{margin:6px 0 0;padding:2px 0 2px 8px;border-left:2px solid var(--line);font-size:12px;font-style:italic;color:var(--mute)}
 .foot-note{font-size:12px;color:var(--mute);text-align:center}
 .mono{font-variant-numeric:tabular-nums}
 details{border-bottom:1px solid var(--line);padding:14px var(--cx)}

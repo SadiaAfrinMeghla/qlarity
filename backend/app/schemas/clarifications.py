@@ -18,6 +18,7 @@ class RequirementRead(BaseModel):
     type: str
     status: str
     source: str
+    quote: str
     origin: RequirementOrigin
 
 

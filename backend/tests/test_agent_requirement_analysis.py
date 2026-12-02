@@ -128,3 +128,25 @@ def test_confirmed_requirements_get_no_extra_questions():
 def test_instructions_require_questions_and_edge_cases():
     assert "must have at least one question" in agent.INSTRUCTIONS
     assert "at least one for every functional area" in agent.INSTRUCTIONS
+
+
+def answer_with_quote(quote):
+    return ai_answer(requirements=[{"key": "R1", "module": "Cart", "title": "Add to cart", "description": "",
+                                    "type": "Functional", "status": "Confirmed", "source": "", "quote": quote}])
+
+
+DOCUMENT = "CHK-01 As a shopper,\nI can add a product to my cart.\nCHK-02 Coupons apply at checkout."
+
+
+def test_a_real_quote_is_kept_even_across_line_breaks_and_case():
+    result = agent.analyze(FakeProvider(answer=answer_with_quote("as a shopper, I can ADD a product to my cart.")), DOCUMENT)
+    assert result["requirements"][0]["quote"] == "as a shopper, I can ADD a product to my cart."
+
+
+def test_an_invented_quote_is_dropped():
+    result = agent.analyze(FakeProvider(answer=answer_with_quote("Shoppers can add up to 10 items.")), DOCUMENT)
+    assert result["requirements"][0]["quote"] == ""
+
+
+def test_missing_quote_is_empty():
+    assert agent.analyze(FakeProvider(answer=ai_answer()), DOCUMENT)["requirements"][0]["quote"] == ""

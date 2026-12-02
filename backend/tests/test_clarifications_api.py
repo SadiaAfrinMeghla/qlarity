@@ -184,3 +184,7 @@ def test_manual_requirement_survives_a_new_analysis(client, project):
 def test_manual_requirement_can_be_an_assumption(client, project):
     response = client.post(f"/api/projects/{project}/requirements", json={"title": "Guest checkout", "status": "Assumption"})
     assert response.status_code == 201 and response.json()["status"] == "Assumption"
+
+
+def test_requirements_include_their_quote(client, project):
+    assert all("quote" in r for r in client.get(f"/api/projects/{project}/requirements").json())

@@ -56,5 +56,11 @@ window.api = (() => {
     approvalStatus: (projectId) => request("GET", `/projects/${projectId}/requirements/approval`),
     approveRequirements: (projectId) => request("POST", `/projects/${projectId}/requirements/approval`),
     reopenRequirements: (projectId) => request("DELETE", `/projects/${projectId}/requirements/approval`),
+    questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
+    questionsEmail: async (projectId) => {
+      const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);
+      if (!response || !response.ok) throw new Error("Could not prepare the email. Is the server running?");
+      return response.text();
+    },
   };
 })();

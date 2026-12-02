@@ -51,6 +51,7 @@ def run_analysis(session: Session, project_id: int, provider: AIProvider, pasted
     files = list_files(session, project_id)  # also checks that the project exists
     text = build_input(files, pasted_text)
     result = requirement_analysis.analyze(provider, text)  # slow: the AI call happens here
+    result = _skip_manual_codes(result, _manual_codes(session, project_id))
     analysis = Analysis(
         project_id=project_id, result=result, provider=provider.name, model=getattr(provider, "model", ""),
     )
@@ -68,26 +69,15 @@ def _replace_requirements_and_questions(session: Session, project_id: int, resul
         for q in session.exec(select(Question).where(Question.project_id == project_id)).all()
         if q.status == QuestionStatus.ANSWERED
     }
-    manual = list(session.exec(
-        select(Requirement).where(Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.MANUAL)
-    ).all())
-
     # Delete first, straight away, so the new REQ-001 never clashes with the old one.
     session.exec(delete(Question).where(Question.project_id == project_id))
     session.exec(delete(Requirement).where(Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.AI))
 
-    taken = set()
-    for r in result["requirements"]:
-        taken.add(r["id"])
+    for r in result["requirements"]:  # codes already skip manual ones (see _skip_manual_codes)
         session.add(Requirement(
             project_id=project_id, code=r["id"], module=r["module"], title=r["title"], description=r["description"],
-            type=r["type"], status=r["status"], source=r["source"], origin=RequirementOrigin.AI,
+            type=r["type"], status=r["status"], source=r["source"], quote=r["quote"], origin=RequirementOrigin.AI,
         ))
-    for req in manual:  # a manual requirement whose code the AI now uses moves to the next free number
-        if req.code in taken:
-            req.code = _next_code(taken)
-            session.add(req)
-        taken.add(req.code)
 
     for q in result["questions"]:
         previous = old_answers.get(_same(q["question"]))
@@ -108,11 +98,36 @@ def _same(question: str) -> str:
     return " ".join(question.split()).casefold()
 
 
-def _next_code(taken: set[str]) -> str:
-    number = 1
-    while f"REQ-{number:03d}" in taken:
+def _manual_codes(session: Session, project_id: int) -> set[str]:
+    query = select(Requirement.code).where(
+        Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.MANUAL
+    )
+    return set(session.exec(query).all())
+
+
+def _skip_manual_codes(result: dict[str, Any], manual_codes: set[str]) -> dict[str, Any]:
+    """Renumber the AI's requirements so they never use a manual requirement's code.
+
+    A manual requirement keeps its code for life, so anything that refers to it (an answer, and later
+    test cases and the RTM) stays correct. Every reference inside the result is updated to match.
+    """
+    if not manual_codes:
+        return result
+    new_codes: dict[str, str] = {}
+    number = 0
+    for requirement in result["requirements"]:
         number += 1
-    return f"REQ-{number:03d}"
+        while f"REQ-{number:03d}" in manual_codes:
+            number += 1
+        new_codes[requirement["id"]] = f"REQ-{number:03d}"
+
+    def renamed(code: str) -> str:
+        return new_codes.get(code, code)  # "—" (whole document) and unknown codes stay as they are
+
+    updated = {**result, "requirements": [{**r, "id": renamed(r["id"])} for r in result["requirements"]]}
+    for key in ("missing", "vague", "conflicts", "edge_cases", "questions"):
+        updated[key] = [{**item, "req": renamed(item["req"])} for item in result[key]]
+    return updated
 
 
 def get_latest(session: Session, project_id: int) -> Analysis:

@@ -17,6 +17,8 @@ Rules:
 - status is "Confirmed" when the requirement is clear and testable, "Needs clarification" when details are missing,
   and "Vague" when it cannot be tested as written (for example "fast" or "user-friendly").
 - source says where the requirement comes from, such as a section number, story ID or file name. Use "" if unknown.
+- quote is the exact sentence from the documents that the requirement is based on, copied word for word
+  (at most two sentences). Never paraphrase it. Use "" if no single sentence states it.
 - missing: details a tester needs that the documents do not give.
 - vague: statements that cannot be tested as written. Explain why.
 - conflicts: places where two parts of the documents disagree. Name both parts.
@@ -56,8 +58,9 @@ SCHEMA: dict[str, Any] = {
                     "type": {"type": "string", "enum": ["Functional", "Non-functional"]},
                     "status": {"type": "string", "enum": ["Confirmed", "Needs clarification", "Vague"]},
                     "source": {"type": "string"},
+                    "quote": {"type": "string", "description": "Exact sentence copied from the documents, or empty."},
                 },
-                "required": ["key", "module", "title", "description", "type", "status", "source"],
+                "required": ["key", "module", "title", "description", "type", "status", "source", "quote"],
             },
         },
         "missing": {"type": "array", "items": _FINDING},
@@ -92,6 +95,7 @@ class _Requirement(BaseModel):
     type: Literal["Functional", "Non-functional"] = "Functional"
     status: Literal["Confirmed", "Needs clarification", "Vague"] = "Needs clarification"
     source: str = ""
+    quote: str = ""
 
 
 class _Finding(BaseModel):
@@ -167,6 +171,7 @@ def analyze(provider: AIProvider, requirement_text: str) -> dict[str, Any]:
                 "type": req.type,
                 "status": req.status,
                 "source": req.source.strip(),
+                "quote": _verified_quote(req.quote, requirement_text),
             }
             for number, req in enumerate(requirements, start=1)
         ],
@@ -197,6 +202,17 @@ def _add_missing_questions(requirements, ids, questions, answer) -> None:
             "reason": notes.get(req_id, f"The analysis marked this requirement as {req.status}."),
             "suggested_answer": "",
         })
+
+
+def _verified_quote(quote: str, requirement_text: str) -> str:
+    """Keep a quote only if it really appears in the documents, so a made-up quote is never shown as evidence.
+
+    Spacing and letter case are ignored, because PDF and Word extraction often changes line breaks.
+    """
+    quote = " ".join(quote.split())
+    if not quote:
+        return ""
+    return quote if quote.casefold() in " ".join(requirement_text.split()).casefold() else ""
 
 
 def _norm(key: str) -> str:
