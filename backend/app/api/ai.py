@@ -18,7 +18,7 @@ ERROR_CODES = {
 }
 
 TEST_TIMEOUT_SECONDS = 30  # a "hello" call should answer in seconds; agents keep the longer limit
-TEST_INSTRUCTIONS ="You are a connection test. Answer with the JSON requested and nothing else."
+TEST_INSTRUCTIONS = "You are a connection test. Answer with the JSON requested and nothing else."
 TEST_CONTENT = 'Set "status" to "ok" and "reply" to a short greeting for a QA engineer.'
 TEST_SCHEMA = {
     "type": "object",
@@ -49,9 +49,16 @@ def ai_status():
     return AIStatus(provider=settings.provider, model=settings.gemini_model, key_set=bool(settings.gemini_api_key))
 
 
-@router.post("/test", response_model=AITestResult, summary="Make one small real call to the AI",
-             responses={429: {"description": "Quota used up"}, 502: {"description": "AI rejected the key or gave a bad answer"},
-                        503: {"description": "AI not configured or unreachable"}})
+@router.post(
+    "/test",
+    response_model=AITestResult,
+    summary="Make one small real call to the AI",
+    responses={
+        429: {"description": "Quota used up"},
+        502: {"description": "AI rejected the key or gave a bad answer"},
+        503: {"description": "AI not configured or unreachable"},
+    },
+)
 def ai_test():
     """Uses one request from your quota. Use it to check the key and model work."""
     try:

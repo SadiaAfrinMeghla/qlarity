@@ -6,11 +6,27 @@ from backend.app.ai import base
 from backend.app.ai.fake import FakeProvider
 
 AI_ANSWER = {
-    "objective": "Checkout", "summary": "Small", "functions": ["Cart"],
-    "requirements": [{"key": "R1", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
-                      "status": "Confirmed", "source": "req.txt"}],
-    "missing": [], "vague": [], "conflicts": [], "edge_cases": [],
-    "questions": [{"requirement_key": "R1", "question": "Max quantity?", "reason": "Missing.", "suggested_answer": "10"}],
+    "objective": "Checkout",
+    "summary": "Small",
+    "functions": ["Cart"],
+    "requirements": [
+        {
+            "key": "R1",
+            "module": "Cart",
+            "title": "Add to cart",
+            "description": "",
+            "type": "Functional",
+            "status": "Confirmed",
+            "source": "req.txt",
+        }
+    ],
+    "missing": [],
+    "vague": [],
+    "conflicts": [],
+    "edge_cases": [],
+    "questions": [
+        {"requirement_key": "R1", "question": "Max quantity?", "reason": "Missing.", "suggested_answer": "10"}
+    ],
 }
 
 
@@ -36,8 +52,13 @@ def test_run_and_read_the_latest_analysis(client, monkeypatch, project):
     body = response.json()
     assert body["provider"] == "fake"
     assert body["result"]["requirements"][0]["id"] == "REQ-001"
-    assert body["result"]["questions"][0] == {"id": "Q-01", "req": "REQ-001", "question": "Max quantity?",
-                                              "reason": "Missing.", "suggested_answer": "10"}
+    assert body["result"]["questions"][0] == {
+        "id": "Q-01",
+        "req": "REQ-001",
+        "question": "Max quantity?",
+        "reason": "Missing.",
+        "suggested_answer": "10",
+    }
     assert "CHK-01" in fake.calls[0]["content"]
     assert client.get(f"/api/projects/{project}/analysis").json()["id"] == body["id"]
 
@@ -59,7 +80,11 @@ def test_no_text_is_422_and_uses_no_quota(client, monkeypatch, project):
 
 @pytest.mark.parametrize(
     "error, code",
-    [(base.AIRateLimitError("quota"), 429), (base.AIUnavailableError("busy"), 503), (base.AIBadResponseError("bad"), 502)],
+    [
+        (base.AIRateLimitError("quota"), 429),
+        (base.AIUnavailableError("busy"), 503),
+        (base.AIBadResponseError("bad"), 502),
+    ],
 )
 def test_ai_errors_and_nothing_saved(client, monkeypatch, project, error, code):
     use_provider(monkeypatch, FakeProvider(error=error))

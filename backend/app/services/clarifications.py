@@ -111,7 +111,9 @@ def add_requirement(session: Session, project_id: int, fields: dict) -> Requirem
     number = 1
     while f"REQ-{number:03d}" in taken:
         number += 1
-    requirement = Requirement(project_id=project_id, code=f"REQ-{number:03d}", origin=RequirementOrigin.MANUAL, **fields)
+    requirement = Requirement(
+        project_id=project_id, code=f"REQ-{number:03d}", origin=RequirementOrigin.MANUAL, **fields
+    )
     _clear_approval(session, project_id)
     session.add(requirement)
     session.commit()
@@ -157,9 +159,11 @@ def export_questions(session: Session, project_id: int, kind: str) -> tuple[byte
     requirements = list_requirements(session, project_id)
     if kind == "xlsx":
         return exports.questions_workbook(project, questions, requirements), exports.safe_filename(
-            project.name, "clarifications.xlsx")
+            project.name, "clarifications.xlsx"
+        )
     return exports.questions_email(project, questions, requirements), exports.safe_filename(
-        project.name, "clarifications-email.txt")
+        project.name, "clarifications-email.txt"
+    )
 
 
 def _blocker(requirements: list[Requirement], open_count: int, project: Project) -> str | None:

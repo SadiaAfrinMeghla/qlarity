@@ -1,0 +1,4 @@
+# Tools for developing and testing. Install with: pip install -r backend/requirements-dev.txt
+-r requirements.txt
+pytest==9.2.0
+ruff==0.17.6

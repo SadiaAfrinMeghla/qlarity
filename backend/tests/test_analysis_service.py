@@ -1,6 +1,6 @@
 """Tests for running and saving a Requirement Analysis. A fake provider stands in for the real AI."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy.pool import StaticPool
@@ -10,15 +10,38 @@ from backend.app import models  # noqa: F401  (registers the tables)
 from backend.app.ai.base import AIUnavailableError
 from backend.app.ai.fake import FakeProvider
 from backend.app.db.session import enable_foreign_keys
-from backend.app.models import Analysis, Project, Question, QuestionStatus, Requirement, RequirementFile, RequirementOrigin
+from backend.app.models import (
+    Analysis,
+    Project,
+    Question,
+    QuestionStatus,
+    Requirement,
+    RequirementFile,
+    RequirementOrigin,
+)
 from backend.app.services import analysis
 from backend.app.services.projects import ProjectNotFoundError
 
 AI_ANSWER = {
-    "objective": "Checkout", "summary": "Small", "functions": ["Cart"],
-    "requirements": [{"key": "R1", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
-                      "status": "Confirmed", "source": "brd.txt"}],
-    "missing": [], "vague": [], "conflicts": [], "edge_cases": [], "questions": [],
+    "objective": "Checkout",
+    "summary": "Small",
+    "functions": ["Cart"],
+    "requirements": [
+        {
+            "key": "R1",
+            "module": "Cart",
+            "title": "Add to cart",
+            "description": "",
+            "type": "Functional",
+            "status": "Confirmed",
+            "source": "brd.txt",
+        }
+    ],
+    "missing": [],
+    "vague": [],
+    "conflicts": [],
+    "edge_cases": [],
+    "questions": [],
 }
 
 
@@ -37,8 +60,16 @@ def project(session):
     session.add(p)
     session.commit()
     session.refresh(p)
-    session.add(RequirementFile(project_id=p.id, filename="brd.txt", file_type="TXT", size_bytes=10,
-                                stored_name="a.txt", extracted_text="CHK-01 Add to cart"))
+    session.add(
+        RequirementFile(
+            project_id=p.id,
+            filename="brd.txt",
+            file_type="TXT",
+            size_bytes=10,
+            stored_name="a.txt",
+            extracted_text="CHK-01 Add to cart",
+        )
+    )
     session.commit()
     return p.id
 
@@ -110,13 +141,33 @@ def two_req_answer(**overrides):
     answer = {
         **AI_ANSWER,
         "requirements": [
-            {"key": "R1", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
-             "status": "Confirmed", "source": "brd.txt"},
-            {"key": "R2", "module": "Pay", "title": "Payment methods", "description": "", "type": "Functional",
-             "status": "Needs clarification", "source": "brd.txt"},
+            {
+                "key": "R1",
+                "module": "Cart",
+                "title": "Add to cart",
+                "description": "",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "brd.txt",
+            },
+            {
+                "key": "R2",
+                "module": "Pay",
+                "title": "Payment methods",
+                "description": "",
+                "type": "Functional",
+                "status": "Needs clarification",
+                "source": "brd.txt",
+            },
         ],
-        "questions": [{"requirement_key": "R2", "question": "Which cards are accepted?", "reason": "Missing.",
-                       "suggested_answer": "Visa"}],
+        "questions": [
+            {
+                "requirement_key": "R2",
+                "question": "Which cards are accepted?",
+                "reason": "Missing.",
+                "suggested_answer": "Visa",
+            }
+        ],
     }
     answer.update(overrides)
     return answer
@@ -130,7 +181,9 @@ def test_run_fills_the_requirements_and_questions_tables(session, project):
     analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
     reqs = rows(session, Requirement, project)
     assert [(r.code, r.title, r.origin) for r in reqs] == [
-        ("REQ-001", "Add to cart", RequirementOrigin.AI), ("REQ-002", "Payment methods", RequirementOrigin.AI)]
+        ("REQ-001", "Add to cart", RequirementOrigin.AI),
+        ("REQ-002", "Payment methods", RequirementOrigin.AI),
+    ]
     questions = rows(session, Question, project)
     assert [(q.code, q.requirement_code, q.status) for q in questions] == [("Q-01", "REQ-002", QuestionStatus.OPEN)]
 
@@ -145,12 +198,20 @@ def test_rerun_replaces_ai_rows_without_unique_clashes(session, project):
 def test_rerun_keeps_answers_to_the_same_question(session, project):
     analysis.run_analysis(session, project, FakeProvider(answer=two_req_answer()))
     q = rows(session, Question, project)[0]
-    q.answer, q.status, q.answered_at = "Visa and Mastercard", QuestionStatus.ANSWERED, datetime.now(timezone.utc)
+    q.answer, q.status, q.answered_at = "Visa and Mastercard", QuestionStatus.ANSWERED, datetime.now(UTC)
     session.add(q)
     session.commit()
 
-    reworded = two_req_answer(questions=[{"requirement_key": "R2", "question": "  which CARDS are   accepted? ",
-                                          "reason": "", "suggested_answer": ""}])
+    reworded = two_req_answer(
+        questions=[
+            {
+                "requirement_key": "R2",
+                "question": "  which CARDS are   accepted? ",
+                "reason": "",
+                "suggested_answer": "",
+            }
+        ]
+    )
     analysis.run_analysis(session, project, FakeProvider(answer=reworded))
     q = rows(session, Question, project)[0]
     assert (q.answer, q.status) == ("Visa and Mastercard", QuestionStatus.ANSWERED)
@@ -171,15 +232,16 @@ def test_manual_requirement_keeps_its_code_and_ai_codes_skip_it(session, project
 def test_whole_document_references_are_not_renumbered(session, project):
     session.add(Requirement(project_id=project, code="REQ-001", title="Manual", origin=RequirementOrigin.MANUAL))
     session.commit()
-    answer = two_req_answer(questions=[{"requirement_key": "", "question": "Which browsers?", "reason": "",
-                                        "suggested_answer": ""}])
+    answer = two_req_answer(
+        questions=[{"requirement_key": "", "question": "Which browsers?", "reason": "", "suggested_answer": ""}]
+    )
     saved = analysis.run_analysis(session, project, FakeProvider(answer=answer))
     assert saved.result["questions"][0]["req"] == "—"
 
 
 def test_rerun_resets_approval(session, project):
     p = session.get(Project, project)
-    p.requirements_approved_at = datetime.now(timezone.utc)
+    p.requirements_approved_at = datetime.now(UTC)
     session.add(p)
     session.commit()
     analysis.run_analysis(session, project, FakeProvider(answer=AI_ANSWER))

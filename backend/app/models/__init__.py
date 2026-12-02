@@ -6,6 +6,13 @@ from .requirement import Question, QuestionStatus, Requirement, RequirementOrigi
 from .requirement_file import FileStatus, RequirementFile
 
 __all__ = [
-    "Analysis", "FileStatus", "Project", "ProjectStatus", "Question", "QuestionStatus",
-    "Requirement", "RequirementFile", "RequirementOrigin",
+    "Analysis",
+    "FileStatus",
+    "Project",
+    "ProjectStatus",
+    "Question",
+    "QuestionStatus",
+    "Requirement",
+    "RequirementFile",
+    "RequirementOrigin",
 ]

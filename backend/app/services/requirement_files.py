@@ -35,8 +35,13 @@ def add_file(session: Session, project_id: int, filename: str | None, data: byte
     old = [f for f in list_files(session, project_id) if f.filename.casefold() == name.casefold()]
     stored_name = uploads.save_to_disk(project_id, data, file_type)
     file = RequirementFile(
-        project_id=project_id, filename=name, file_type=file_type, size_bytes=len(data),
-        stored_name=stored_name, extracted_text=text, status=status,
+        project_id=project_id,
+        filename=name,
+        file_type=file_type,
+        size_bytes=len(data),
+        stored_name=stored_name,
+        extracted_text=text,
+        status=status,
     )
     session.add(file)
     for previous in old:

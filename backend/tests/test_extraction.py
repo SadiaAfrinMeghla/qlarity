@@ -48,17 +48,18 @@ def make_docx(paragraphs, table=None) -> bytes:
 
 # ---- TXT ----
 
+
 def test_txt_utf8():
     assert extract_text("TXT", b"CHK-01 As a shopper") == ("CHK-01 As a shopper", FileStatus.READY)
 
 
 def test_txt_utf8_with_byte_order_mark_has_no_stray_character():
-    text, status = extract_text("TXT", "﻿CHK-01".encode("utf-8"))
+    text, status = extract_text("TXT", "﻿CHK-01".encode())
     assert (text, status) == ("CHK-01", FileStatus.READY)
 
 
 def test_txt_bangla():
-    text, _ = extract_text("TXT", "ক্রেতা কার্টে পণ্য যোগ করতে পারবে".encode("utf-8"))
+    text, _ = extract_text("TXT", "ক্রেতা কার্টে পণ্য যোগ করতে পারবে".encode())
     assert text == "ক্রেতা কার্টে পণ্য যোগ করতে পারবে"
 
 
@@ -82,6 +83,7 @@ def test_text_is_tidied():
 
 
 # ---- PDF ----
+
 
 def test_pdf_with_text():
     text, status = extract_text("PDF", make_pdf("Shopper can add products"))
@@ -115,6 +117,7 @@ def test_corrupt_pdf_fails_cleanly():
 
 
 # ---- DOCX ----
+
 
 def test_docx_paragraphs():
     text, status = extract_text("DOCX", make_docx(["CHK-01 Add to cart", "CHK-02 Update quantity"]))

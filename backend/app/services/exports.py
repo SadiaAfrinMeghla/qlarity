@@ -11,8 +11,16 @@ from ..models.project import Project
 from ..models.requirement import Question, QuestionStatus, Requirement
 
 COLUMNS = [  # (header, width)
-    ("Question ID", 12), ("Requirement", 13), ("Requirement title", 30), ("Module", 16), ("Question", 50),
-    ("Why we ask", 40), ("Suggested answer", 35), ("Answer", 45), ("Status", 12), ("Answered on", 14),
+    ("Question ID", 12),
+    ("Requirement", 13),
+    ("Requirement title", 30),
+    ("Module", 16),
+    ("Question", 50),
+    ("Why we ask", 40),
+    ("Suggested answer", 35),
+    ("Answer", 45),
+    ("Status", 12),
+    ("Answered on", 14),
 ]
 
 
@@ -39,11 +47,20 @@ def questions_workbook(project: Project, questions: list[Question], requirements
         cell.alignment = Alignment(vertical="center", wrap_text=True)
 
     for q in questions:
-        sheet.append([
-            q.code, q.requirement_code, titles.get(q.requirement_code, "Whole document"),
-            modules.get(q.requirement_code, ""), q.question, q.reason, q.suggested_answer, q.answer,
-            q.status.value, q.answered_at.date().isoformat() if q.answered_at else "",
-        ])
+        sheet.append(
+            [
+                q.code,
+                q.requirement_code,
+                titles.get(q.requirement_code, "Whole document"),
+                modules.get(q.requirement_code, ""),
+                q.question,
+                q.reason,
+                q.suggested_answer,
+                q.answer,
+                q.status.value,
+                q.answered_at.date().isoformat() if q.answered_at else "",
+            ]
+        )
     for row in sheet.iter_rows(min_row=2):
         for cell in row:
             if isinstance(cell.value, str) and cell.value.startswith("="):

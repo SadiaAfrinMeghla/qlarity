@@ -5,14 +5,33 @@ import pytest
 from backend.app.ai.fake import FakeProvider
 
 AI_ANSWER = {
-    "objective": "Checkout", "summary": "Small", "functions": ["Cart"],
+    "objective": "Checkout",
+    "summary": "Small",
+    "functions": ["Cart"],
     "requirements": [
-        {"key": "R1", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
-         "status": "Confirmed", "source": "req.txt"},
-        {"key": "R2", "module": "Pay", "title": "Payment methods", "description": "", "type": "Functional",
-         "status": "Needs clarification", "source": "req.txt"},
+        {
+            "key": "R1",
+            "module": "Cart",
+            "title": "Add to cart",
+            "description": "",
+            "type": "Functional",
+            "status": "Confirmed",
+            "source": "req.txt",
+        },
+        {
+            "key": "R2",
+            "module": "Pay",
+            "title": "Payment methods",
+            "description": "",
+            "type": "Functional",
+            "status": "Needs clarification",
+            "source": "req.txt",
+        },
     ],
-    "missing": [], "vague": [], "conflicts": [], "edge_cases": [],
+    "missing": [],
+    "vague": [],
+    "conflicts": [],
+    "edge_cases": [],
     "questions": [
         {"requirement_key": "R2", "question": "Which cards?", "reason": "Missing.", "suggested_answer": "Visa"},
         {"requirement_key": "", "question": "Which browsers?", "reason": "Missing.", "suggested_answer": "Chrome"},
@@ -38,7 +57,9 @@ def test_lists_requirements_and_questions(client, project):
     assert [(r["code"], r["origin"]) for r in reqs] == [("REQ-001", "AI"), ("REQ-002", "AI")]
     questions = client.get(f"/api/projects/{project}/questions").json()
     assert [(q["code"], q["requirement_code"], q["status"]) for q in questions] == [
-        ("Q-01", "REQ-002", "Open"), ("Q-02", "—", "Open")]
+        ("Q-01", "REQ-002", "Open"),
+        ("Q-02", "—", "Open"),
+    ]
 
 
 def test_answer_a_question(client, project):
@@ -72,16 +93,23 @@ def test_unknown_question_and_project_are_404(client, project):
 
 def test_approval_is_blocked_until_every_question_is_answered(client, project):
     status = client.get(f"/api/projects/{project}/requirements/approval").json()
-    assert status == {"approved": False, "approved_at": None, "requirements": 2, "open_questions": 2,
-                      "can_approve": False,
-                      "reason": "2 clarification questions are still open. Answer every question before approving."}
+    assert status == {
+        "approved": False,
+        "approved_at": None,
+        "requirements": 2,
+        "open_questions": 2,
+        "can_approve": False,
+        "reason": "2 clarification questions are still open. Answer every question before approving.",
+    }
     blocked = client.post(f"/api/projects/{project}/requirements/approval")
     assert blocked.status_code == 409
     assert "still open" in blocked.json()["detail"]
 
     answer(client, project, "Q-01")
-    assert "1 clarification question is still open" in client.get(
-        f"/api/projects/{project}/requirements/approval").json()["reason"]
+    assert (
+        "1 clarification question is still open"
+        in client.get(f"/api/projects/{project}/requirements/approval").json()["reason"]
+    )
     answer(client, project, "Q-02", "Chrome and Safari")
     approved = client.post(f"/api/projects/{project}/requirements/approval")
     assert approved.status_code == 200
@@ -142,7 +170,12 @@ def test_add_a_requirement_by_hand(client, project):
     response = client.post(f"/api/projects/{project}/requirements", json={"title": "  Logout  ", "module": "Auth"})
     assert response.status_code == 201
     body = response.json()
-    assert (body["code"], body["title"], body["origin"], body["source"]) == ("REQ-003", "Logout", "Manual", "Manual entry")
+    assert (body["code"], body["title"], body["origin"], body["source"]) == (
+        "REQ-003",
+        "Logout",
+        "Manual",
+        "Manual entry",
+    )
 
 
 @pytest.mark.parametrize("body", [{"title": ""}, {"title": "X", "type": "Sometimes"}, {"title": "X", "status": "Done"}])
@@ -182,7 +215,9 @@ def test_manual_requirement_survives_a_new_analysis(client, project):
 
 
 def test_manual_requirement_can_be_an_assumption(client, project):
-    response = client.post(f"/api/projects/{project}/requirements", json={"title": "Guest checkout", "status": "Assumption"})
+    response = client.post(
+        f"/api/projects/{project}/requirements", json={"title": "Guest checkout", "status": "Assumption"}
+    )
     assert response.status_code == 201 and response.json()["status"] == "Assumption"
 
 

@@ -31,7 +31,9 @@ def build_input(files: list[RequirementFile], pasted_text: str = "") -> str:
     if pasted_text.strip():
         sections.append(f"=== Pasted requirement text ===\n{pasted_text.strip()}")
     if not sections:
-        raise AnalysisInputError("There is no readable requirement text. Upload a readable file or paste the text first.")
+        raise AnalysisInputError(
+            "There is no readable requirement text. Upload a readable file or paste the text first."
+        )
 
     text = "\n\n".join(sections)
     if len(text) > MAX_ANALYSIS_CHARS:
@@ -53,7 +55,10 @@ def run_analysis(session: Session, project_id: int, provider: AIProvider, pasted
     result = requirement_analysis.analyze(provider, text)  # slow: the AI call happens here
     result = _skip_manual_codes(result, _manual_codes(session, project_id))
     analysis = Analysis(
-        project_id=project_id, result=result, provider=provider.name, model=getattr(provider, "model", ""),
+        project_id=project_id,
+        result=result,
+        provider=provider.name,
+        model=getattr(provider, "model", ""),
     )
     session.add(analysis)
     _replace_requirements_and_questions(session, project_id, result)
@@ -71,23 +76,41 @@ def _replace_requirements_and_questions(session: Session, project_id: int, resul
     }
     # Delete first, straight away, so the new REQ-001 never clashes with the old one.
     session.exec(delete(Question).where(Question.project_id == project_id))
-    session.exec(delete(Requirement).where(Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.AI))
+    session.exec(
+        delete(Requirement).where(Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.AI)
+    )
 
     for r in result["requirements"]:  # codes already skip manual ones (see _skip_manual_codes)
-        session.add(Requirement(
-            project_id=project_id, code=r["id"], module=r["module"], title=r["title"], description=r["description"],
-            type=r["type"], status=r["status"], source=r["source"], quote=r["quote"], origin=RequirementOrigin.AI,
-        ))
+        session.add(
+            Requirement(
+                project_id=project_id,
+                code=r["id"],
+                module=r["module"],
+                title=r["title"],
+                description=r["description"],
+                type=r["type"],
+                status=r["status"],
+                source=r["source"],
+                quote=r["quote"],
+                origin=RequirementOrigin.AI,
+            )
+        )
 
     for q in result["questions"]:
         previous = old_answers.get(_same(q["question"]))
-        session.add(Question(
-            project_id=project_id, code=q["id"], requirement_code=q["req"], question=q["question"],
-            reason=q["reason"], suggested_answer=q["suggested_answer"],
-            answer=previous.answer if previous else "",
-            status=QuestionStatus.ANSWERED if previous else QuestionStatus.OPEN,
-            answered_at=previous.answered_at if previous else None,
-        ))
+        session.add(
+            Question(
+                project_id=project_id,
+                code=q["id"],
+                requirement_code=q["req"],
+                question=q["question"],
+                reason=q["reason"],
+                suggested_answer=q["suggested_answer"],
+                answer=previous.answer if previous else "",
+                status=QuestionStatus.ANSWERED if previous else QuestionStatus.OPEN,
+                answered_at=previous.answered_at if previous else None,
+            )
+        )
 
     project = session.get(Project, project_id)
     project.requirements_approved_at = None  # new requirements must be approved again

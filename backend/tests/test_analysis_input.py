@@ -7,12 +7,21 @@ from backend.app.services import analysis
 
 
 def file(name, text, status=FileStatus.READY):
-    return RequirementFile(project_id=1, filename=name, file_type="TXT", size_bytes=len(text),
-                           stored_name="x.txt", extracted_text=text, status=status)
+    return RequirementFile(
+        project_id=1,
+        filename=name,
+        file_type="TXT",
+        size_bytes=len(text),
+        stored_name="x.txt",
+        extracted_text=text,
+        status=status,
+    )
 
 
 def test_files_and_pasted_text_are_joined_under_headings():
-    text = analysis.build_input([file("brd.pdf", "CHK-01 Add to cart"), file("stories.txt", "CHK-02 Coupon")], "CHK-03 Pay")
+    text = analysis.build_input(
+        [file("brd.pdf", "CHK-01 Add to cart"), file("stories.txt", "CHK-02 Coupon")], "CHK-03 Pay"
+    )
     assert text == (
         "=== File: brd.pdf ===\nCHK-01 Add to cart\n\n"
         "=== File: stories.txt ===\nCHK-02 Coupon\n\n"
@@ -21,7 +30,11 @@ def test_files_and_pasted_text_are_joined_under_headings():
 
 
 def test_unreadable_files_are_skipped():
-    files = [file("scan.pdf", "", FileStatus.NO_TEXT), file("broken.pdf", "", FileStatus.FAILED), file("ok.txt", "Login")]
+    files = [
+        file("scan.pdf", "", FileStatus.NO_TEXT),
+        file("broken.pdf", "", FileStatus.FAILED),
+        file("ok.txt", "Login"),
+    ]
     assert analysis.build_input(files) == "=== File: ok.txt ===\nLogin"
 
 

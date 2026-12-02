@@ -18,13 +18,19 @@ router = APIRouter(prefix="/api/projects/{project_id}/analysis", tags=["Requirem
 DbId = Annotated[int, Path(ge=1, le=2**63 - 1)]  # SQLite's largest id
 
 
-@router.post("", response_model=AnalysisRead, status_code=status.HTTP_201_CREATED,
-             summary="Run the Requirement Analysis Agent",
-             responses={404: {"description": "Project not found"},
-                        422: {"description": "No readable text, or too much"},
-                        429: {"description": "AI quota used up"},
-                        502: {"description": "AI rejected the key or gave a bad answer"},
-                        503: {"description": "AI not configured, busy or unreachable"}})
+@router.post(
+    "",
+    response_model=AnalysisRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Run the Requirement Analysis Agent",
+    responses={
+        404: {"description": "Project not found"},
+        422: {"description": "No readable text, or too much"},
+        429: {"description": "AI quota used up"},
+        502: {"description": "AI rejected the key or gave a bad answer"},
+        503: {"description": "AI not configured, busy or unreachable"},
+    },
+)
 def run_analysis(project_id: DbId, request: AnalysisRequest | None = None, session: Session = Depends(get_session)):
     """Reads the project's Ready files plus any pasted text, and asks the AI. Uses one request from your quota."""
     pasted = request.pasted_text if request else ""
@@ -39,8 +45,12 @@ def run_analysis(project_id: DbId, request: AnalysisRequest | None = None, sessi
         raise ai_error(error)
 
 
-@router.get("", response_model=AnalysisRead, summary="Get the latest analysis",
-            responses={404: {"description": "Project not found, or not analysed yet"}})
+@router.get(
+    "",
+    response_model=AnalysisRead,
+    summary="Get the latest analysis",
+    responses={404: {"description": "Project not found, or not analysed yet"}},
+)
 def latest_analysis(project_id: DbId, session: Session = Depends(get_session)):
     try:
         return service.get_latest(session, project_id)

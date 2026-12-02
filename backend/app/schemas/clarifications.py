@@ -50,7 +50,9 @@ class ApprovalRead(BaseModel):
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
 ReqType = Literal["Functional", "Non-functional"]
-ReqStatus = Literal["Confirmed", "Needs clarification", "Vague", "Assumption"]  # Assumption: written down by a person, not yet confirmed
+ReqStatus = Literal[
+    "Confirmed", "Needs clarification", "Vague", "Assumption"
+]  # Assumption: written down by a person, not yet confirmed
 
 
 class RequirementCreate(BaseModel):

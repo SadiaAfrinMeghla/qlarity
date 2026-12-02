@@ -45,8 +45,13 @@ def list_files(project_id: DbId, session: Session = Depends(get_session)):
         raise _not_found(error)
 
 
-@router.post("", response_model=RequirementFileRead, status_code=status.HTTP_201_CREATED,
-             summary="Upload a requirement file", responses={**NOT_FOUND, **UPLOAD_ERRORS})
+@router.post(
+    "",
+    response_model=RequirementFileRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a requirement file",
+    responses={**NOT_FOUND, **UPLOAD_ERRORS},
+)
 def upload_file(project_id: DbId, file: UploadFile = File(...), session: Session = Depends(get_session)):
     """PDF, DOCX or TXT, up to 20 MB. A file with the same name in this project is replaced."""
     data = file.file.read(MAX_UPLOAD_BYTES + 1)  # never read more than one byte past the limit
@@ -58,8 +63,9 @@ def upload_file(project_id: DbId, file: UploadFile = File(...), session: Session
         raise _upload_error(error)
 
 
-@router.get("/{file_id}/text", response_model=RequirementFileText,
-            summary="Get the text read from a file", responses=NOT_FOUND)
+@router.get(
+    "/{file_id}/text", response_model=RequirementFileText, summary="Get the text read from a file", responses=NOT_FOUND
+)
 def get_text(project_id: DbId, file_id: DbId, session: Session = Depends(get_session)):
     try:
         f = service.get_file(session, project_id, file_id)

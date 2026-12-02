@@ -1,5 +1,7 @@
 """Tests for the Project API (/api/projects)."""
 
+from datetime import UTC
+
 import pytest
 
 
@@ -69,9 +71,7 @@ def test_edit_keeping_own_name_is_allowed(client):
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize(
-    "field", ["name", "status", "description", "client", "project_type"]
-)
+@pytest.mark.parametrize("field", ["name", "status", "description", "client", "project_type"])
 def test_null_on_required_fields_is_422_not_500(client, field):
     create(client)
     response = client.patch("/api/projects/1", json={field: None})
@@ -114,6 +114,7 @@ def test_duplicate_that_slips_past_the_check_is_409_not_500(client, monkeypatch)
 
 
 # ---------- Bugs found in the QA pass ----------
+
 
 @pytest.mark.parametrize("method", ["get", "patch", "delete"])
 def test_id_too_big_for_the_database_is_422_not_500(client, method):
@@ -158,11 +159,11 @@ def test_edit_that_changes_nothing_keeps_updated_at(client):
 
 def test_edit_that_changes_something_moves_updated_at(client, monkeypatch):
     # Pin the clock: on Windows two quick calls can return the same time, which made this test flaky.
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from backend.app.services import projects as service
 
     create(client)
-    monkeypatch.setattr(service, "utc_now", lambda: datetime(2030, 1, 1, tzinfo=timezone.utc))
+    monkeypatch.setattr(service, "utc_now", lambda: datetime(2030, 1, 1, tzinfo=UTC))
     after = client.patch("/api/projects/1", json={"client": "Acme"}).json()["updated_at"]
     assert after.startswith("2030-01-01")

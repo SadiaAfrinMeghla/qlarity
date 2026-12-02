@@ -26,7 +26,9 @@ BLOCKED = {409: {"description": "Not allowed right now; the message says why"}}
 
 
 def _not_found(error: Exception) -> HTTPException:
-    what = {ProjectNotFoundError: "Project", service.RequirementNotFoundError: "Requirement"}.get(type(error), "Question")
+    what = {ProjectNotFoundError: "Project", service.RequirementNotFoundError: "Requirement"}.get(
+        type(error), "Question"
+    )
     return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"{what} not found.")
 
 
@@ -38,7 +40,9 @@ def list_requirements(project_id: DbId, session: Session = Depends(get_session))
         raise _not_found(error)
 
 
-@router.get("/questions", response_model=list[QuestionRead], summary="List clarification questions", responses=NOT_FOUND)
+@router.get(
+    "/questions", response_model=list[QuestionRead], summary="List clarification questions", responses=NOT_FOUND
+)
 def list_questions(project_id: DbId, session: Session = Depends(get_session)):
     try:
         return service.list_questions(session, project_id)
@@ -49,8 +53,12 @@ def list_questions(project_id: DbId, session: Session = Depends(get_session)):
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-@router.get("/questions/export.xlsx", summary="Download the questions as an Excel file", responses=NOT_FOUND,
-            response_class=Response)
+@router.get(
+    "/questions/export.xlsx",
+    summary="Download the questions as an Excel file",
+    responses=NOT_FOUND,
+    response_class=Response,
+)
 def export_questions_xlsx(project_id: DbId, session: Session = Depends(get_session)):
     """Every question with its answer and status, to send to a BA or client."""
     try:
@@ -60,8 +68,12 @@ def export_questions_xlsx(project_id: DbId, session: Session = Depends(get_sessi
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
-@router.get("/questions/export.txt", summary="The open questions as email-ready text", responses=NOT_FOUND,
-            response_class=Response)
+@router.get(
+    "/questions/export.txt",
+    summary="The open questions as email-ready text",
+    responses=NOT_FOUND,
+    response_class=Response,
+)
 def export_questions_email(project_id: DbId, session: Session = Depends(get_session)):
     try:
         content, _ = service.export_questions(session, project_id, "email")
@@ -79,8 +91,12 @@ def answer_question(project_id: DbId, code: Code, data: AnswerIn, session: Sessi
         raise _not_found(error)
 
 
-@router.post("/questions/{code}/reopen", response_model=QuestionRead, summary="Reopen a question to edit its answer",
-             responses=NOT_FOUND)
+@router.post(
+    "/questions/{code}/reopen",
+    response_model=QuestionRead,
+    summary="Reopen a question to edit its answer",
+    responses=NOT_FOUND,
+)
 def reopen_question(project_id: DbId, code: Code, session: Session = Depends(get_session)):
     try:
         return service.reopen_question(session, project_id, code)
@@ -88,8 +104,12 @@ def reopen_question(project_id: DbId, code: Code, session: Session = Depends(get
         raise _not_found(error)
 
 
-@router.get("/requirements/approval", response_model=ApprovalRead, summary="Can the requirements be approved?",
-            responses=NOT_FOUND)
+@router.get(
+    "/requirements/approval",
+    response_model=ApprovalRead,
+    summary="Can the requirements be approved?",
+    responses=NOT_FOUND,
+)
 def approval_status(project_id: DbId, session: Session = Depends(get_session)):
     try:
         return service.approval_status(session, project_id)
@@ -97,8 +117,12 @@ def approval_status(project_id: DbId, session: Session = Depends(get_session)):
         raise _not_found(error)
 
 
-@router.post("/requirements/approval", response_model=ApprovalRead, summary="Approve the requirements",
-             responses={**NOT_FOUND, **BLOCKED})
+@router.post(
+    "/requirements/approval",
+    response_model=ApprovalRead,
+    summary="Approve the requirements",
+    responses={**NOT_FOUND, **BLOCKED},
+)
 def approve(project_id: DbId, session: Session = Depends(get_session)):
     """Allowed only when an analysis exists and every clarification question is answered."""
     try:
@@ -109,8 +133,12 @@ def approve(project_id: DbId, session: Session = Depends(get_session)):
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
 
 
-@router.delete("/requirements/approval", response_model=ApprovalRead, summary="Reopen approved requirements",
-               responses={**NOT_FOUND, **BLOCKED})
+@router.delete(
+    "/requirements/approval",
+    response_model=ApprovalRead,
+    summary="Reopen approved requirements",
+    responses={**NOT_FOUND, **BLOCKED},
+)
 def reopen_requirements(project_id: DbId, session: Session = Depends(get_session)):
     try:
         return service.reopen_requirements(session, project_id)
@@ -124,8 +152,13 @@ def reopen_requirements(project_id: DbId, session: Session = Depends(get_session
 # FastAPI matches routes in order, and {code} would otherwise also match the word "approval".
 
 
-@router.post("/requirements", response_model=RequirementRead, status_code=status.HTTP_201_CREATED,
-             summary="Add a requirement by hand", responses=NOT_FOUND)
+@router.post(
+    "/requirements",
+    response_model=RequirementRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a requirement by hand",
+    responses=NOT_FOUND,
+)
 def add_requirement(project_id: DbId, data: RequirementCreate, session: Session = Depends(get_session)):
     """Gets the next free REQ code. Kept when the analysis runs again. Clears any approval."""
     try:
@@ -144,8 +177,9 @@ def update_requirement(project_id: DbId, code: Code, data: RequirementUpdate, se
         raise _not_found(error)
 
 
-@router.delete("/requirements/{code}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a requirement",
-               responses=NOT_FOUND)
+@router.delete(
+    "/requirements/{code}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a requirement", responses=NOT_FOUND
+)
 def delete_requirement(project_id: DbId, code: Code, session: Session = Depends(get_session)):
     try:
         service.delete_requirement(session, project_id, code)

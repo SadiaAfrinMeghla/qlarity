@@ -13,17 +13,37 @@ def ai_answer(**overrides):
         "summary": "Checkout flow with gaps in coupon rules.",
         "functions": ["Cart", "Coupons"],
         "requirements": [
-            {"key": "R1", "module": "Cart", "title": "Add to cart", "description": "User can add products.",
-             "type": "Functional", "status": "Confirmed", "source": "BRD 3.1"},
-            {"key": "R2", "module": "Coupon", "title": "Apply coupon", "description": "User can apply a coupon.",
-             "type": "Functional", "status": "Needs clarification", "source": "BRD 4.1"},
+            {
+                "key": "R1",
+                "module": "Cart",
+                "title": "Add to cart",
+                "description": "User can add products.",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "BRD 3.1",
+            },
+            {
+                "key": "R2",
+                "module": "Coupon",
+                "title": "Apply coupon",
+                "description": "User can apply a coupon.",
+                "type": "Functional",
+                "status": "Needs clarification",
+                "source": "BRD 4.1",
+            },
         ],
         "missing": [{"requirement_key": "R2", "text": "Can coupons be combined?"}],
         "vague": [{"requirement_key": "", "text": "'User-friendly' cannot be tested."}],
         "conflicts": [],
         "edge_cases": [{"requirement_key": "r1", "text": "Product goes out of stock."}],
-        "questions": [{"requirement_key": "R2", "question": "Can more than one coupon be used?",
-                       "reason": "Rule is missing.", "suggested_answer": "One per order."}],
+        "questions": [
+            {
+                "requirement_key": "R2",
+                "question": "Can more than one coupon be used?",
+                "reason": "Rule is missing.",
+                "suggested_answer": "One per order.",
+            }
+        ],
     }
     answer.update(overrides)
     return answer
@@ -35,8 +55,15 @@ def test_analysis_gets_server_ids_and_linked_references():
     assert result["missing"] == [{"req": "REQ-002", "text": "Can coupons be combined?"}]
     assert result["vague"][0]["req"] == agent.GENERAL
     assert result["edge_cases"][0]["req"] == "REQ-001"  # keys match regardless of case
-    assert result["questions"] == [{"id": "Q-01", "req": "REQ-002", "question": "Can more than one coupon be used?",
-                                    "reason": "Rule is missing.", "suggested_answer": "One per order."}]
+    assert result["questions"] == [
+        {
+            "id": "Q-01",
+            "req": "REQ-002",
+            "question": "Can more than one coupon be used?",
+            "reason": "Rule is missing.",
+            "suggested_answer": "One per order.",
+        }
+    ]
 
 
 def test_the_agent_sends_its_instructions_the_text_and_the_schema():
@@ -57,8 +84,24 @@ def test_unknown_requirement_key_becomes_general():
 def test_empty_items_are_dropped_and_module_defaults_to_general():
     answer = ai_answer(
         requirements=[
-            {"key": "R1", "module": " ", "title": "Login", "description": "", "type": "Functional", "status": "Confirmed", "source": ""},
-            {"key": "R2", "module": "X", "title": "  ", "description": "", "type": "Functional", "status": "Confirmed", "source": ""},
+            {
+                "key": "R1",
+                "module": " ",
+                "title": "Login",
+                "description": "",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "",
+            },
+            {
+                "key": "R2",
+                "module": "X",
+                "title": "  ",
+                "description": "",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "",
+            },
         ],
         questions=[{"requirement_key": "R1", "question": " ", "reason": "", "suggested_answer": ""}],
     )
@@ -102,12 +145,33 @@ def test_schema_only_uses_keywords_gemini_supports():
 def test_unclear_requirement_without_a_question_gets_one():
     answer = ai_answer(
         requirements=[
-            {"key": "R1", "module": "Pay", "title": "Payment methods", "description": "", "type": "Functional",
-             "status": "Needs clarification", "source": ""},
-            {"key": "R2", "module": "Cart", "title": "Add to cart", "description": "", "type": "Functional",
-             "status": "Confirmed", "source": ""},
-            {"key": "R3", "module": "UX", "title": "Fast checkout", "description": "", "type": "Non-functional",
-             "status": "Vague", "source": ""},
+            {
+                "key": "R1",
+                "module": "Pay",
+                "title": "Payment methods",
+                "description": "",
+                "type": "Functional",
+                "status": "Needs clarification",
+                "source": "",
+            },
+            {
+                "key": "R2",
+                "module": "Cart",
+                "title": "Add to cart",
+                "description": "",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "",
+            },
+            {
+                "key": "R3",
+                "module": "UX",
+                "title": "Fast checkout",
+                "description": "",
+                "type": "Non-functional",
+                "status": "Vague",
+                "source": "",
+            },
         ],
         missing=[{"requirement_key": "R1", "text": "Card types are not listed."}],
         questions=[{"requirement_key": "R3", "question": "How fast?", "reason": "Vague.", "suggested_answer": "2 s"}],
@@ -131,15 +195,29 @@ def test_instructions_require_questions_and_edge_cases():
 
 
 def answer_with_quote(quote):
-    return ai_answer(requirements=[{"key": "R1", "module": "Cart", "title": "Add to cart", "description": "",
-                                    "type": "Functional", "status": "Confirmed", "source": "", "quote": quote}])
+    return ai_answer(
+        requirements=[
+            {
+                "key": "R1",
+                "module": "Cart",
+                "title": "Add to cart",
+                "description": "",
+                "type": "Functional",
+                "status": "Confirmed",
+                "source": "",
+                "quote": quote,
+            }
+        ]
+    )
 
 
 DOCUMENT = "CHK-01 As a shopper,\nI can add a product to my cart.\nCHK-02 Coupons apply at checkout."
 
 
 def test_a_real_quote_is_kept_even_across_line_breaks_and_case():
-    result = agent.analyze(FakeProvider(answer=answer_with_quote("as a shopper, I can ADD a product to my cart.")), DOCUMENT)
+    result = agent.analyze(
+        FakeProvider(answer=answer_with_quote("as a shopper, I can ADD a product to my cart.")), DOCUMENT
+    )
     assert result["requirements"][0]["quote"] == "as a shopper, I can ADD a product to my cart."
 
 

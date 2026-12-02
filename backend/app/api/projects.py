@@ -31,8 +31,13 @@ def list_projects(session: Session = Depends(get_session)):
     return service.list_projects(session)
 
 
-@router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED,
-             summary="Create a project", responses=NAME_TAKEN)
+@router.post(
+    "",
+    response_model=ProjectRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a project",
+    responses=NAME_TAKEN,
+)
 def create_project(data: ProjectCreate, session: Session = Depends(get_session)):
     """Project names must be unique (case-insensitive)."""
     try:
@@ -49,8 +54,9 @@ def get_project(project_id: ProjectId, session: Session = Depends(get_session)):
         raise _not_found(project_id)
 
 
-@router.patch("/{project_id}", response_model=ProjectRead, summary="Edit a project",
-              responses={**NOT_FOUND, **NAME_TAKEN})
+@router.patch(
+    "/{project_id}", response_model=ProjectRead, summary="Edit a project", responses={**NOT_FOUND, **NAME_TAKEN}
+)
 def update_project(project_id: ProjectId, data: ProjectUpdate, session: Session = Depends(get_session)):
     """Send only the fields that change."""
     try:
@@ -61,8 +67,7 @@ def update_project(project_id: ProjectId, data: ProjectUpdate, session: Session 
         raise _name_taken(data.name or "")
 
 
-@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT,
-               summary="Delete a project", responses=NOT_FOUND)
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a project", responses=NOT_FOUND)
 def delete_project(project_id: ProjectId, session: Session = Depends(get_session)):
     try:
         service.delete_project(session, project_id)

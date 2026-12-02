@@ -84,7 +84,9 @@ class GeminiProvider(AIProvider):
         if code in (401, 403) or "API_KEY" in reason:
             raise AIAuthError("Gemini rejected the API key. Check GEMINI_API_KEY in the .env file.")
         if code == 404:
-            raise AINotConfiguredError(f'Gemini has no model called "{self.model}". Check GEMINI_MODEL in the .env file.')
+            raise AINotConfiguredError(
+                f'Gemini has no model called "{self.model}". Check GEMINI_MODEL in the .env file.'
+            )
         if code == 429:
             raise AIRateLimitError("The Gemini free quota is used up for now. Wait a minute, or try again tomorrow.")
         if code >= 500:

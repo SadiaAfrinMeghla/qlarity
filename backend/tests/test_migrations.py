@@ -26,10 +26,12 @@ def make_old_database(url, drop=()):
         connection.execute(text("DROP TABLE alembic_version"))
         for table in drop:
             connection.execute(text(f"DROP TABLE {table}"))
-        connection.execute(text(
-            "INSERT INTO projects (name, description, client, project_type, status, created_at, updated_at) "
-            "VALUES ('apext', '', '', 'Web application', 'NOT_STARTED', '2026-12-01', '2026-12-01')"
-        ))
+        connection.execute(
+            text(
+                "INSERT INTO projects (name, description, client, project_type, status, created_at, updated_at) "
+                "VALUES ('apext', '', '', 'Web application', 'NOT_STARTED', '2026-12-01', '2026-12-01')"
+            )
+        )
     engine.dispose()
 
 

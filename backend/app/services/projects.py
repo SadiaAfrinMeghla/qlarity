@@ -51,7 +51,7 @@ def _commit_or_name_taken(session: Session, name: str) -> None:
         session.commit()
     except IntegrityError:
         session.rollback()
-        raise ProjectNameTakenError(name)
+        raise ProjectNameTakenError(name) from None  # the database error is translated on purpose
 
 
 def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Project:
