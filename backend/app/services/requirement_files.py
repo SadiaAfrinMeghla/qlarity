@@ -3,7 +3,7 @@
 from sqlmodel import Session, select
 
 from ..models.requirement_file import RequirementFile
-from . import uploads
+from . import features, uploads
 from .extraction import extract_text
 from .projects import get_project
 
@@ -26,9 +26,16 @@ def get_file(session: Session, project_id: int, file_id: int) -> RequirementFile
     return file
 
 
-def add_file(session: Session, project_id: int, filename: str | None, data: bytes) -> RequirementFile:
-    """Check, read and store a file. A file with the same name in this project is replaced."""
+def add_file(
+    session: Session, project_id: int, filename: str | None, data: bytes, feature_ids: list[int] | None = None
+) -> RequirementFile:
+    """Check, read and store a file. A file with the same name in this project is replaced.
+
+    feature_ids: the features the file covers. Left out, a replaced file keeps the old one's features and a new
+    file goes into the project's default feature.
+    """
     get_project(session, project_id)
+    chosen = features.check_feature_ids(session, project_id, feature_ids or [])  # before anything is stored
     name, file_type = uploads.validate_upload(filename, data)
     text, status = extract_text(file_type, data)
 
@@ -43,10 +50,14 @@ def add_file(session: Session, project_id: int, filename: str | None, data: byte
         extracted_text=text,
         status=status,
     )
-    session.add(file)
-    for previous in old:
-        session.delete(previous)
     try:
+        session.add(file)
+        session.flush()  # gives the file its id
+        # A replaced file keeps the features the old one covered; a new file goes into the project's default feature.
+        covered = features.features_of_files(session, [f.id for f in old])
+        features.link_file(session, file.id, chosen or covered or [features.default_feature(session, project_id).id])
+        for previous in old:
+            session.delete(previous)
         session.commit()
     except Exception:
         session.rollback()

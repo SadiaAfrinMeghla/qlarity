@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from ..models.scenario import Priority, ScenarioType
 from ..models.test_plan import PlanStatus
+from .built_from import BuiltFromRead
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Module = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
@@ -62,6 +63,7 @@ class ScenarioSetRead(BaseModel):
     approved_at: datetime | None
     needs_review: bool
     review_reasons: list[str]  # plain sentences saying what changed
+    built_from: list[BuiltFromRead]
     uncovered: list[str]  # requirement codes with no scenario
     scenarios: list[ScenarioRead]
 

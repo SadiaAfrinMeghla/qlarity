@@ -1,6 +1,7 @@
 """Database tables. Import every model here so init_db() can create them."""
 
 from .analysis import Analysis
+from .feature import DEFAULT_FEATURE, Feature, FileFeature
 from .project import Project, ProjectStatus
 from .requirement import Question, QuestionStatus, Requirement, RequirementOrigin
 from .requirement_file import FileStatus, RequirementFile
@@ -11,7 +12,10 @@ from .test_plan import PlanStatus, TestPlan
 __all__ = [
     "Analysis",
     "Automation",
+    "DEFAULT_FEATURE",
     "ExecutionStatus",
+    "Feature",
+    "FileFeature",
     "FileStatus",
     "PlanStatus",
     "Priority",

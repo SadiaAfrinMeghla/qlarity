@@ -12,6 +12,7 @@ baseline).
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from sqlalchemy import JSON, UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -50,6 +51,7 @@ class TestCaseSet(SQLModel, table=True):
     model: str = ""
     # The baseline: the approved scenario set these cases were built on.
     scenario_set_id: int | None = Field(default=None, foreign_key="scenario_sets.id", ondelete="SET NULL")
+    built_from: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)  # what it was made from
     created_at: datetime = Field(default_factory=utc_now)
     approved_at: datetime | None = None
 

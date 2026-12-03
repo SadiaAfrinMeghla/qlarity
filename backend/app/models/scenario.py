@@ -7,6 +7,7 @@ followed. The set also records the plan and the requirements approval it was bui
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from sqlalchemy import JSON, UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -42,6 +43,7 @@ class ScenarioSet(SQLModel, table=True):
     # The baseline: which approved plan and which requirements approval this set was built on.
     plan_id: int | None = Field(default=None, foreign_key="test_plans.id", ondelete="SET NULL")
     requirements_approved_at: datetime | None = None
+    built_from: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)  # what it was made from
     created_at: datetime = Field(default_factory=utc_now)
     approved_at: datetime | None = None
 

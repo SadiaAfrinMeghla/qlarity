@@ -8,6 +8,7 @@ from pydantic import BaseModel, StringConstraints
 from ..models.scenario import Priority
 from ..models.test_case import Automation, ExecutionStatus
 from ..models.test_plan import PlanStatus
+from .built_from import BuiltFromRead
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
@@ -95,6 +96,7 @@ class TestCaseSetRead(BaseModel):
     approved_at: datetime | None
     needs_review: bool
     review_reasons: list[str]  # plain sentences saying what changed
+    built_from: list[BuiltFromRead]
     uncovered: list[str]  # scenario codes with no test case
     results: dict[str, int]  # how many cases have each execution status, every status listed
     test_cases: list[TestCaseRead]

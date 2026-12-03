@@ -12,6 +12,7 @@ from ..schemas.scenario import ScenarioIn, ScenarioSetRead, ScenarioUpdate, Scen
 from ..services import scenarios as service
 from ..services.projects import ProjectNotFoundError
 from .ai import ai_error
+from .blocked import AcceptWarnings, conflict
 
 router = APIRouter(prefix="/api/projects/{project_id}/scenarios", tags=["Test scenarios"])
 
@@ -38,7 +39,7 @@ def _http(error: Exception) -> HTTPException:
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"Scenario {error} not found.")
     if isinstance(error, service.ScenarioInvalidError):
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
-    return HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+    return conflict(error)
 
 
 @router.post(
@@ -48,11 +49,12 @@ def _http(error: Exception) -> HTTPException:
     summary="Generate test scenarios with the AI",
     responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
 )
-def generate(project_id: DbId, session: Session = Depends(get_session)):
-    """Needs approved requirements and an approved, up-to-date QA plan. Each run makes a new version."""
+def generate(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+    """Built from the requirements and the QA plan. Unapproved or out-of-date inputs give a 409 with `warnings`; send
+    `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Each run makes a new version."""
     try:
         provider = get_provider()
-        return service.describe(session, service.generate(session, project_id, provider))
+        return service.describe(session, service.generate(session, project_id, provider, accept_warnings))
     except (ProjectNotFoundError, service.ScenarioBlockedError) as error:
         raise _http(error)
     except base.AIError as error:
@@ -115,10 +117,10 @@ def delete(project_id: DbId, code: Code, session: Session = Depends(get_session)
     "/review", response_model=ScenarioSetRead, summary="Mark the scenarios as reviewed after a change",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def mark_reviewed(project_id: DbId, session: Session = Depends(get_session)):
+def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
     """Confirms the scenarios still hold for the current plan and requirements. Every link must be OK first."""
     try:
-        return service.describe(session, service.mark_reviewed(session, project_id))
+        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings))
     except (*NOT_FOUND_ERRORS, service.ScenarioBlockedError) as error:
         raise _http(error)
 
@@ -127,8 +129,8 @@ def mark_reviewed(project_id: DbId, session: Session = Depends(get_session)):
     "/approval", response_model=ScenarioSetRead, summary="Approve the current scenarios",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def approve(project_id: DbId, session: Session = Depends(get_session)):
+def approve(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
     try:
-        return service.describe(session, service.approve(session, project_id))
+        return service.describe(session, service.approve(session, project_id, accept_warnings))
     except (*NOT_FOUND_ERRORS, service.ScenarioBlockedError) as error:
         raise _http(error)

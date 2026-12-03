@@ -13,6 +13,7 @@ from ..schemas.test_plan import PlanGenerateIn, PlanVersionRead, SectionIn, Test
 from ..services import test_plans as service
 from ..services.projects import ProjectNotFoundError, get_project
 from .ai import ai_error
+from .blocked import AcceptWarnings, conflict
 
 router = APIRouter(prefix="/api/projects/{project_id}/test-plan", tags=["QA test plan"])
 
@@ -43,15 +44,21 @@ def _not_found(error: Exception) -> HTTPException:
     summary="Generate a QA plan with the AI",
     responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
 )
-def generate(project_id: DbId, data: PlanGenerateIn | None = None, session: Session = Depends(get_session)):
-    """Needs approved requirements. Each run makes a new version. Uses one request from your AI quota."""
+def generate(
+    project_id: DbId,
+    data: PlanGenerateIn | None = None,
+    accept_warnings: AcceptWarnings = False,
+    session: Session = Depends(get_session),
+):
+    """Built from the requirements. Unapproved requirements give a 409 with `warnings`; send `accept_warnings=true`
+    to go ahead (flexible mode). Guided mode blocks. Each run makes a new version and uses one AI request."""
     try:
         provider = get_provider()
-        plan = service.generate(session, project_id, provider, data.notes if data else "")
+        plan = service.generate(session, project_id, provider, data.notes if data else "", accept_warnings)
     except ProjectNotFoundError as error:
         raise _not_found(error)
     except service.PlanBlockedError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+        raise conflict(error)
     except base.AIError as error:
         raise ai_error(error)
     return _read(session, plan)
@@ -85,10 +92,10 @@ def update_section(project_id: DbId, key: str, data: SectionIn, session: Session
 @router.post(
     "/approval", response_model=TestPlanRead, summary="Approve the current plan", responses={**NOT_FOUND, **BLOCKED}
 )
-def approve(project_id: DbId, session: Session = Depends(get_session)):
+def approve(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
     try:
-        return _read(session, service.approve(session, project_id))
+        return _read(session, service.approve(session, project_id, accept_warnings))
     except (ProjectNotFoundError, service.PlanNotFoundError) as error:
         raise _not_found(error)
     except service.PlanBlockedError as error:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+        raise conflict(error)

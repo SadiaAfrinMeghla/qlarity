@@ -26,10 +26,14 @@ window.api = (() => {
         : detail || "Something went wrong.";
       const error = new Error(message);
       error.status = response.status;
+      error.warnings = (data && data.warnings) || []; // flexible mode: problems the person may accept
+      error.can_accept = !!(data && data.can_accept);
       throw error;
     }
     return data;
   }
+
+  const accept = (yes) => (yes ? "?accept_warnings=true" : ""); // go ahead despite warnings (flexible mode)
 
   return {
     listProjects: () => request("GET", "/projects"),
@@ -37,12 +41,20 @@ window.api = (() => {
     updateProject: (id, data) => request("PATCH", `/projects/${id}`, data),
     deleteProject: (id) => request("DELETE", `/projects/${id}`),
     listFiles: (projectId) => request("GET", `/projects/${projectId}/files`),
-    uploadFile: (projectId, file) => {
+    uploadFile: (projectId, file, featureIds) => {
       const form = new FormData();
       form.append("file", file);
+      (featureIds || []).forEach((id) => form.append("feature_ids", id)); // none chosen = the project's first feature
       return request("POST", `/projects/${projectId}/files`, form);
     },
     deleteFile: (projectId, fileId) => request("DELETE", `/projects/${projectId}/files/${fileId}`),
+    inputs: (projectId, output) => request("GET", `/projects/${projectId}/inputs/${output}`), // plan | scenarios | test-cases
+    listFeatures: (projectId) => request("GET", `/projects/${projectId}/features`),
+    addFeature: (projectId, name) => request("POST", `/projects/${projectId}/features`, { name }),
+    renameFeature: (projectId, id, name) => request("PATCH", `/projects/${projectId}/features/${id}`, { name }),
+    deleteFeature: (projectId, id) => request("DELETE", `/projects/${projectId}/features/${id}`),
+    reorderFeatures: (projectId, ids) => request("PUT", `/projects/${projectId}/features/order`, { ids }),
+    setFileFeatures: (projectId, fileId, featureIds) => request("PUT", `/projects/${projectId}/files/${fileId}/features`, { feature_ids: featureIds }),
     fileText: (projectId, fileId) => request("GET", `/projects/${projectId}/files/${fileId}/text`),
     runAnalysis: (projectId, pastedText) => request("POST", `/projects/${projectId}/analysis`, { pasted_text: pastedText || "" }),
     latestAnalysis: (projectId) => request("GET", `/projects/${projectId}/analysis`),
@@ -58,26 +70,26 @@ window.api = (() => {
     reopenRequirements: (projectId) => request("DELETE", `/projects/${projectId}/requirements/approval`),
     planVersions: (projectId) => request("GET", `/projects/${projectId}/test-plan/versions`),
     getPlan: (projectId) => request("GET", `/projects/${projectId}/test-plan`),
-    generatePlan: (projectId, notes) => request("POST", `/projects/${projectId}/test-plan`, { notes: notes || "" }),
+    generatePlan: (projectId, notes, ok) => request("POST", `/projects/${projectId}/test-plan${accept(ok)}`, { notes: notes || "" }),
     updatePlanSection: (projectId, key, body) => request("PUT", `/projects/${projectId}/test-plan/sections/${key}`, { body }),
-    approvePlan: (projectId) => request("POST", `/projects/${projectId}/test-plan/approval`),
+    approvePlan: (projectId, ok) => request("POST", `/projects/${projectId}/test-plan/approval${accept(ok)}`),
     scenarioVersions: (projectId) => request("GET", `/projects/${projectId}/scenarios/versions`),
     getScenarios: (projectId) => request("GET", `/projects/${projectId}/scenarios`),
-    generateScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios`),
+    generateScenarios: (projectId, ok) => request("POST", `/projects/${projectId}/scenarios${accept(ok)}`),
     addScenario: (projectId, data) => request("POST", `/projects/${projectId}/scenarios/items`, data),
     updateScenario: (projectId, code, data) => request("PATCH", `/projects/${projectId}/scenarios/items/${code}`, data),
     deleteScenario: (projectId, code) => request("DELETE", `/projects/${projectId}/scenarios/items/${code}`),
-    reviewScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/review`),
-    approveScenarios: (projectId) => request("POST", `/projects/${projectId}/scenarios/approval`),
+    reviewScenarios: (projectId, ok) => request("POST", `/projects/${projectId}/scenarios/review${accept(ok)}`),
+    approveScenarios: (projectId, ok) => request("POST", `/projects/${projectId}/scenarios/approval${accept(ok)}`),
     testCaseVersions: (projectId) => request("GET", `/projects/${projectId}/test-cases/versions`),
     getTestCases: (projectId) => request("GET", `/projects/${projectId}/test-cases`),
-    generateTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases`),
+    generateTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases${accept(ok)}`),
     addTestCase: (projectId, data) => request("POST", `/projects/${projectId}/test-cases/items`, data),
     updateTestCase: (projectId, code, data) => request("PATCH", `/projects/${projectId}/test-cases/items/${code}`, data),
     deleteTestCase: (projectId, code) => request("DELETE", `/projects/${projectId}/test-cases/items/${code}`),
     recordResult: (projectId, code, data) => request("PUT", `/projects/${projectId}/test-cases/items/${code}/result`, data),
-    reviewTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases/review`),
-    approveTestCases: (projectId) => request("POST", `/projects/${projectId}/test-cases/approval`),
+    reviewTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases/review${accept(ok)}`),
+    approveTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases/approval${accept(ok)}`),
     questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);

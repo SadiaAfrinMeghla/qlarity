@@ -29,6 +29,8 @@ class Requirement(SQLModel, table=True):
     source: str = ""
     quote: str = Field(default="", sa_column_kwargs={"server_default": ""})  # exact sentence it came from
     origin: RequirementOrigin = RequirementOrigin.AI
+    # The feature it belongs to. Always set by the app; the database empties it only if the feature row goes.
+    feature_id: int | None = Field(default=None, foreign_key="features.id", ondelete="SET NULL", index=True)
     created_at: datetime = Field(default_factory=utc_now)
 
 

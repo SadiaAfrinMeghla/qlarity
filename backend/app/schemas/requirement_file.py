@@ -17,6 +17,7 @@ class RequirementFileRead(BaseModel):
     size_bytes: int
     status: FileStatus
     created_at: datetime
+    feature_ids: list[int] = []  # the features the file covers
 
 
 class RequirementFileText(BaseModel):

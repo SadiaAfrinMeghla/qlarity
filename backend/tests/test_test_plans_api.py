@@ -61,8 +61,12 @@ def test_generate_a_plan(client, project, plan_ai):
     assert "REQ-002: Which cards? -> Visa and Mastercard" in content and "2 QA engineers" in content
 
 
-def test_generate_is_blocked_until_requirements_are_approved(client, plan_ai):
+def test_generate_is_blocked_until_requirements_are_approved(client, plan_ai, monkeypatch):
+    monkeypatch.setattr("backend.app.api.analysis.get_provider", lambda **kwargs: FakeProvider(answer=ANALYSIS))
     pid = client.post("/api/projects", json={"name": "New"}).json()["id"]
+    response = client.post(url(pid))
+    assert response.status_code == 409 and "Run the Requirement Analysis first" in response.json()["detail"]
+    client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "x"})
     response = client.post(url(pid))
     assert response.status_code == 409 and "Approve the requirements first" in response.json()["detail"]
     assert plan_ai.calls == []  # no quota used

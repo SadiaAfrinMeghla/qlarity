@@ -10,6 +10,7 @@ from ..models.analysis import Analysis
 from ..models.project import Project
 from ..models.requirement import Question, QuestionStatus, Requirement, RequirementOrigin
 from ..models.requirement_file import FileStatus, RequirementFile
+from . import features
 from .projects import get_project
 from .requirement_files import list_files
 
@@ -80,6 +81,7 @@ def _replace_requirements_and_questions(session: Session, project_id: int, resul
         delete(Requirement).where(Requirement.project_id == project_id, Requirement.origin == RequirementOrigin.AI)
     )
 
+    feature_id = features.default_feature(session, project_id).id  # chunk 15 lets the analysis assign features
     for r in result["requirements"]:  # codes already skip manual ones (see _skip_manual_codes)
         session.add(
             Requirement(
@@ -93,6 +95,7 @@ def _replace_requirements_and_questions(session: Session, project_id: int, resul
                 source=r["source"],
                 quote=r["quote"],
                 origin=RequirementOrigin.AI,
+                feature_id=feature_id,
             )
         )
 

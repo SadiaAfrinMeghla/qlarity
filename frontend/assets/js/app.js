@@ -114,12 +114,29 @@ seller:{
 }};
 
 /* ---------- state ---------- */
-const mkProject=o=>Object.assign({id:uid(),name:'',desc:'',client:'',type:'Web application',start:today(),status:'Not Started',pack:'apex',updated:now(),files:[],pasted:'',analysis:null,reqs:[],qs:[],reqApproved:false,docs:{},plan:[],scen:[],tc:[],nr:{}},o);
+const mkProject=o=>Object.assign({id:uid(),name:'',desc:'',client:'',type:'Web application',start:today(),status:'Not Started',pack:'apex',updated:now(),files:[],features:[],upFeat:[],pasted:'',analysis:null,reqs:[],qs:[],reqApproved:false,docs:{},plan:[],scen:[],tc:[],nr:{}},o);
 /* UI project <-> API project */
-const toApi=o=>({name:o.name,description:o.desc,client:o.client,project_type:o.type,start_date:o.start||null,status:o.status});
-const fromApi=r=>({id:r.id,name:r.name,desc:r.description,client:r.client,type:r.project_type,start:r.start_date||'',status:r.status,srvStatus:r.status,created:r.created_at,updated:r.updated_at});
+const toApi=o=>({name:o.name,description:o.desc,client:o.client,project_type:o.type,start_date:o.start||null,status:o.status,workflow_mode:o.mode||'flexible'});
+const fromApi=r=>({id:r.id,name:r.name,desc:r.description,client:r.client,type:r.project_type,start:r.start_date||'',status:r.status,mode:r.workflow_mode||'flexible',srvStatus:r.status,created:r.created_at,updated:r.updated_at});
 const fmtSize=b=>{const kb=b/1024;return kb>1024?(kb/1024).toFixed(1)+' MB':Math.max(1,Math.round(kb))+' KB'};
-const fileFromApi=f=>({id:f.id,name:f.filename,type:f.file_type,date:f.created_at,status:f.status,size:fmtSize(f.size_bytes)});
+const fileFromApi=f=>({id:f.id,name:f.filename,type:f.file_type,date:f.created_at,status:f.status,size:fmtSize(f.size_bytes),features:f.feature_ids||[]});
+const flex=p=>p.mode!=='guided'; // flexible: the server warns and the person decides; guided: the server blocks
+/* "Built from": what an output was made from, and what a new one would be made from */
+const BF={requirements:b=>`Requirements (${b.approved?'approved':'not approved'})`,plan:b=>`QA plan v${b.version} (${b.approved?'approved':'draft'})`,scenarios:b=>`Scenarios v${b.version} (${b.approved?'approved':'draft'})`};
+const builtText=l=>(l||[]).map(b=>BF[b.type](b)).join(' · ');
+const builtNote=info=>info&&info.built&&info.built.length?`<p class="note built">${ic('link')}<span>Built from: ${esc(builtText(info.built))}</span></p>`:'';
+const inputsNote=(p,k)=>{const i=p.inputs&&p.inputs[k];if(!i||!i.can_create)return '';return `<p class="note built">${ic('git-branch')}<span>A new version would be built from: ${esc(builtText(i.built_from))}.${i.warnings.length?` Not ready: ${esc(i.warnings.join(' '))} You will be asked to confirm.`:''}</span></p>`};
+let inputsTimer=null;
+const scheduleInputs=()=>{clearTimeout(inputsTimer);inputsTimer=setTimeout(refreshInputs,350)}; // after any change, ask the server what a new output would use
+async function refreshInputs(){
+  const p=S&&S.projects&&S.projects.length?P():null;if(!p||!Number.isInteger(p.id))return;
+  try{const [plan,scenarios,cases]=await Promise.all(['plan','scenarios','test-cases'].map(o=>api.inputs(p.id,o)));
+    const next={plan,scenarios,'test-cases':cases};
+    if(JSON.stringify(next)!==JSON.stringify(p.inputs)){p.inputs=next;render()}
+  }catch(e){} // a hint only: never an error message
+}
+const featName=(p,id)=>(p.features.find(x=>x.id===id)||{name:'?'}).name;
+async function loadFeatures(p){p.features=await api.listFeatures(p.id);p.files=(await api.listFiles(p.id)).map(fileFromApi);p.upFeat=(p.upFeat||[]).filter(id=>p.features.some(f=>f.id===id))} // features and the files' features change together
 const hasReqText=p=>p.files.some(f=>f.status==='Ready')||!!p.pasted.trim();
 /* The workflow changes a project's status in the browser (e.g. Not Started -> In Progress).
    Send any such change to the server so it survives a reload. */
@@ -177,7 +194,7 @@ async function loadWorkspace(p,makeDocs=true){
 /* QA Test Plan: the server stores every version; the screen shows the current one */
 function applyPlan(p,r){
   p.plan=r.sections.map(s=>({k:s.key,t:s.title,b:s.body}));
-  p.planInfo={version:r.version,status:r.status,warnings:r.warnings,provider:r.provider,model:r.model};
+  p.planInfo={built:r.built_from,version:r.version,status:r.status,warnings:r.warnings,provider:r.provider,model:r.model};
   p.planNotes=r.notes;p.nr.plan=r.needs_review;
 }
 async function loadPlan(p){
@@ -187,21 +204,23 @@ async function loadPlan(p){
   if(!cur(p,'plan'))newVersion(p,'plan');
   if(r.status==='Approved')cur(p,'plan').st='Approved';
 }
-async function runPlan(p){
+/* Flexible mode: the server answers 409 with warnings; the person can accept them and the call is repeated */
+const askAccept=(err,title,again)=>{if(!(err&&err.can_accept))return false;confirmBox(title,`${err.warnings.join(' ')} It will be saved with a note that it was built from input that was not ready.`,'Go ahead',again);return true};
+async function runPlan(p,accept){
   const t0=Date.now();U.busy={pid:p.id,k:'plan'};render();
   try{
-    const r=await api.generatePlan(p.id,p.planNotes);
+    const r=await api.generatePlan(p.id,p.planNotes,accept);
     applyPlan(p,r);newVersion(p,'plan');
     const v=cur(p,'plan');log(p,'gen',`QA Planning Agent drafted QA Test Plan v${v.v} for ${p.name}`);
     S.runs.unshift({id:uid(),agent:AGENT.plan,pid:p.id,date:now(),status:'Success',doc:DOCS.plan[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${r.provider} · ${r.model}`});
     U.busy=null;save();render();
     toast(`${DOCS.plan[0]} v${v.v} generated as Draft. Review it before approving.`+(r.warnings.length?' Check the warnings at the top.':''),r.warnings.length?'warn':undefined);
-  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+  }catch(err){U.busy=null;render();if(!askAccept(err,'Create the plan anyway?',()=>runPlan(p,true)))toast(err.message,'bad')}
 }
 /* Test Scenarios: the server keeps every version and checks each requirement link */
 function applyScen(p,r){
   p.scen=r.scenarios.map(s=>({id:s.code,req:s.requirements.map(l=>l.code).join(', '),module:s.module,title:s.title,desc:s.description,type:s.type,pri:s.priority,links:s.requirements}));
-  p.scenInfo={version:r.version,status:r.status,warnings:r.warnings,uncovered:r.uncovered,reasons:r.review_reasons,provider:r.provider,model:r.model};
+  p.scenInfo={built:r.built_from,version:r.version,status:r.status,warnings:r.warnings,uncovered:r.uncovered,reasons:r.review_reasons,provider:r.provider,model:r.model};
   p.nr.scen=r.needs_review;
   if(p.tcInfo)api.getTestCases(p.id).then(t=>{applyTc(p,t);render()}).catch(()=>{}); // a scenario change can put test cases in review
 }
@@ -212,21 +231,21 @@ async function loadScen(p){
   if(!cur(p,'scen'))newVersion(p,'scen');
   if(r.status==='Approved')cur(p,'scen').st='Approved';
 }
-async function runScen(p){
+async function runScen(p,accept){
   const t0=Date.now();U.busy={pid:p.id,k:'scen'};render();
   try{
-    const r=await api.generateScenarios(p.id);
+    const r=await api.generateScenarios(p.id,accept);
     applyScen(p,r);newVersion(p,'scen');
     const v=cur(p,'scen');log(p,'gen',`Test Scenario Agent generated ${p.scen.length} scenarios for ${p.name}`);
     S.runs.unshift({id:uid(),agent:AGENT.scen,pid:p.id,date:now(),status:'Success',doc:DOCS.scen[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${r.provider} · ${r.model}`});
     U.busy=null;save();render();
     const gaps=r.warnings.length;toast(`${p.scen.length} test scenarios generated as Draft.`+(gaps?' Check the coverage warnings at the top.':''),gaps?'warn':undefined);
-  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+  }catch(err){U.busy=null;render();if(!askAccept(err,'Create the scenarios anyway?',()=>runScen(p,true)))toast(err.message,'bad')}
 }
 /* Test Cases: the server keeps every version; a tester's result never changes the version or the approval */
 function applyTc(p,r){
   p.tc=r.test_cases.map(t=>({id:t.code,req:t.requirement_codes.join(', '),ts:t.scenario.code,title:t.title,pre:t.preconditions,data:t.test_data,steps:t.steps,exp:t.expected_result,pri:t.priority,auto:t.automation,act:t.actual_result,st:t.execution_status,bug:t.bug_ticket,com:t.comment,link:t.scenario}));
-  p.tcInfo={version:r.version,status:r.status,warnings:r.warnings,uncovered:r.uncovered,reasons:r.review_reasons,results:r.results,provider:r.provider,model:r.model};
+  p.tcInfo={built:r.built_from,version:r.version,status:r.status,warnings:r.warnings,uncovered:r.uncovered,reasons:r.review_reasons,results:r.results,provider:r.provider,model:r.model};
   p.nr.tc=r.needs_review;
 }
 async function loadTc(p){
@@ -236,17 +255,17 @@ async function loadTc(p){
   if(!cur(p,'tc'))newVersion(p,'tc');
   if(r.status==='Approved')cur(p,'tc').st='Approved';
 }
-async function runTc(p){
+async function runTc(p,accept){
   const t0=Date.now();U.busy={pid:p.id,k:'tc'};render();
   try{
-    const r=await api.generateTestCases(p.id);
+    const r=await api.generateTestCases(p.id,accept);
     applyTc(p,r);newVersion(p,'tc');newVersion(p,'rtm','RTM agent (rule-based)');
     const v=cur(p,'tc');log(p,'gen',`Test Case Generation Agent generated ${p.tc.length} test cases (${p.tc[0].id} to ${p.tc[p.tc.length-1].id}) for ${p.name}`);
     S.runs.unshift({id:uid(),agent:AGENT.tc,pid:p.id,date:now(),status:'Success',doc:DOCS.tc[0],v:v.v,dur:((Date.now()-t0)/1000).toFixed(1)+' s',model:`${r.provider} · ${r.model}`});
     if(p.status==='Not Started')p.status='In Progress';
     U.busy=null;save();render();
     const gaps=r.uncovered.length;toast(`${p.tc.length} test cases generated as Draft.`+(gaps?' Check the coverage warnings at the top.':''),gaps?'warn':undefined);
-  }catch(err){U.busy=null;render();toast(err.message,'bad')}
+  }catch(err){U.busy=null;render();if(!askAccept(err,'Create the test cases anyway?',()=>runTc(p,true)))toast(err.message,'bad')}
 }
 async function runAnalyze(p){
   const t0=Date.now();U.busy={pid:p.id,k:'analyze'};render();
@@ -354,22 +373,22 @@ function seed(){
     .forEach(a=>S.activity.unshift({id:uid(),pid:a[0],kind:a[1],txt:a[2],d:d(a[3])}));
 }
 let warned=false;
-function save(){syncStatuses();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){if(!warned){warned=true;setTimeout(()=>toast('This browser is not saving data. Changes will be lost when you refresh.','warn'),0)}}}
+function save(){syncStatuses();scheduleInputs();try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){if(!warned){warned=true;setTimeout(()=>toast('This browser is not saving data. Changes will be lost when you refresh.','warn'),0)}}}
 function load(){try{const s=JSON.parse(localStorage.getItem(LS));if(s&&s.v===1&&s.projects){S=s;return}}catch(e){}seed()}
 
 /* ---------- gates ---------- */
 function gate(p,k){
   if(k==='analyze')return hasReqText(p)?'':'Upload a readable requirement file or paste requirement text first.';
   if(k==='approveReq'){if(!p.analysis)return 'Run Requirement Analysis first.';if(p.reqApproved)return 'Requirements are already approved.';const o=openQ(p);return o?`${o} clarification question${o>1?'s are':' is'} still open. Answer every question before approving requirements.`:''}
-  if(k==='plan')return p.reqApproved?'':'QA Planning requires approved requirements. Answer all clarifications and approve requirements first.';
-  if(k==='scen')return st(p,'plan')==='Approved'?'':'Test Scenario generation requires an approved QA Test Plan.';
-  if(k==='tc')return st(p,'scen')==='Approved'?'':'Test Case generation requires approved Test Scenarios.';
+  if(k==='plan')return flex(p)?(p.reqs.length?'':'QA Planning needs requirements. Run Requirement Analysis first.'):p.reqApproved?'':'QA Planning requires approved requirements. Answer all clarifications and approve requirements first.';
+  if(k==='scen')return flex(p)?(p.reqs.length?'':'Test Scenarios need requirements. Run Requirement Analysis first.'):st(p,'plan')==='Approved'?'':'Test Scenario generation requires an approved QA Test Plan.';
+  if(k==='tc')return flex(p)?(p.scen.length?'':'Test Cases need test scenarios. Generate them first.'):st(p,'scen')==='Approved'?'':'Test Case generation requires approved Test Scenarios.';
   if(k==='rtm')return p.reqs.length&&p.tc.length?'':'The RTM needs requirements and test cases.';
   return '';
 }
 const reviewGate=(p,k)=>{const s=st(p,k);return !s?'Generate the document first.':s==='Draft'?'':'Only Draft documents can be sent for review.'};
 const UP={plan:p=>p.reqApproved?'':'Approve the requirements again first.',scen:p=>st(p,'plan')==='Approved'?'':'Approve the QA Test Plan first.',tc:p=>st(p,'scen')==='Approved'?'':'Approve the Test Scenarios first.',rtm:p=>st(p,'tc')==='Approved'?'':'Approve the Test Cases first.'};
-const approveGate=(p,k)=>{const s=st(p,k),u=UP[k]&&UP[k](p);if(u&&s==='In Review')return u;return s==='In Review'?'':s==='Approved'?'This version is already approved.':'Send for review first. Documents move Draft → In Review → Approved.'};
+const approveGate=(p,k)=>{const s=st(p,k),u=!flex(p)&&UP[k]&&UP[k](p);if(u&&s==='In Review')return u;return s==='In Review'?'':s==='Approved'?'This version is already approved.':'Send for review first. Documents move Draft → In Review → Approved.'};
 function steps(p){
   const ds=k=>p.nr[k]?'Needs Review':st(p,k)==='Approved'?'Completed':cur(p,k)?'In Progress':'Not Started';
   return [['Upload Requirements',hasReqText(p)?'Completed':'Not Started','requirements'],
@@ -438,13 +457,15 @@ function approveDoc(p,k){
   if(k==='analysis')return approveReq(p);
   const g=approveGate(p,k);if(g)return toast(g,'warn');const c=cur(p,k);
   confirmBox(`Approve ${DOCS[k][0]} v${c.v}?`,`You are approving as ${ME()}. Only a person can approve QA documents; the AI only drafts them.`,'Approve',async()=>{
-    if(k==='plan'&&p.planInfo){try{applyPlan(p,await api.approvePlan(p.id))}catch(err){return toast(err.message,'bad')}}
-    if(k==='scen'&&p.scenInfo){try{applyScen(p,await api.approveScenarios(p.id))}catch(err){return toast(err.message,'bad')}}
-    if(k==='tc'&&p.tcInfo){try{applyTc(p,await api.approveTestCases(p.id))}catch(err){return toast(err.message,'bad')}}
-    c.st='Approved';c.appBy=ME();c.date=now();p.nr[k]=false;p.updated=now();
-    if(k==='tc'&&cur(p,'rtm')){const r=cur(p,'rtm');r.content=toMd(p,'rtm')}
-    if(steps(p).every(s=>s[1]==='Completed'))p.status='Completed';
-    log(p,'ok',`${ME()} approved ${DOCS[k][0]} v${c.v} in ${p.name}`);save();render();toast(`${DOCS[k][0]} v${c.v} approved.`)});
+    const call=ok=>k==='plan'&&p.planInfo?api.approvePlan(p.id,ok).then(r=>applyPlan(p,r)):k==='scen'&&p.scenInfo?api.approveScenarios(p.id,ok).then(r=>applyScen(p,r)):k==='tc'&&p.tcInfo?api.approveTestCases(p.id,ok).then(r=>applyTc(p,r)):Promise.resolve();
+    const finish=()=>{c.st='Approved';c.appBy=ME();c.date=now();p.nr[k]=false;p.updated=now();
+      if(k==='tc'&&cur(p,'rtm')){const r=cur(p,'rtm');r.content=toMd(p,'rtm')}
+      if(steps(p).every(s=>s[1]==='Completed'))p.status='Completed';
+      log(p,'ok',`${ME()} approved ${DOCS[k][0]} v${c.v} in ${p.name}`);save();render();toast(`${DOCS[k][0]} v${c.v} approved.`)};
+    try{await call(false)}catch(err){
+      if(askAccept(err,'Approve anyway?',async()=>{try{await call(true)}catch(e){return toast(e.message,'bad')}finish()}))return;
+      return toast(err.message,'bad')}
+    finish()});
 }
 function approveReq(p){
   const g=gate(p,'approveReq');if(g)return toast(g,'warn');
@@ -610,11 +631,19 @@ T.overview=p=>{
   ${[['Requirements',p.reqs.length],['Open clarifications',openQ(p)],['Test scenarios',p.scen.length],['Test cases',p.tc.length],['RTM coverage',p.tc.length?coverage(p).pct+'%':'—']].map(x=>`<div class="row" style="justify-content:space-between"><span class="why">${x[0]}</span><b class="mono">${x[1]}</b></div>`).join('')}</div></div>
   <div class="card"><div class="card-h"><h2>Source documents</h2><button class="lnk push" data-a="tab" data-x="requirements">Manage</button></div><ul class="list files">${p.files.map(f=>`<li>${ic('file-text')}<span>${esc(f.name)}</span><time>${esc(f.type)}</time></li>`).join('')||'<li class="note">No files uploaded yet.</li>'}${p.pasted.trim()?`<li>${ic('clipboard')}<span>Pasted requirement text</span><time>${p.pasted.trim().split(/\s+/).length} words</time></li>`:''}</ul></div></div></div>`;
 };
+function featuresBox(p){
+  const n=p.features.length;
+  return `<div><div class="row" style="justify-content:space-between;margin-bottom:6px"><b>Features</b><span class="note">Group files and requirements by feature. A file can cover several.</span></div>
+   <ul class="list feats">${p.features.map((f,i)=>`<li><span>${esc(f.name)}</span><span class="note">${f.file_count} file${f.file_count===1?'':'s'} · ${f.requirement_count} requirement${f.requirement_count===1?'':'s'}</span>
+    <span class="push row">${btn('','featUp',{cls:'sec sm',x:f.id,icon:'arrow-up',tip:'Move up',why:i===0?'Already first.':''})}${btn('','featDown',{cls:'sec sm',x:f.id,icon:'arrow-down',tip:'Move down',why:i===n-1?'Already last.':''})}${btn('Rename','featEdit',{cls:'sec sm',x:f.id})}${btn('','featDel',{cls:'danger sm',x:f.id,icon:'trash-2',tip:'Delete feature',why:n<2?'A project keeps at least one feature.':''})}</span></li>`).join('')}</ul>
+   <form id="featAddForm" class="row" style="margin-top:8px"><input id="featName" maxlength="80" placeholder="New feature, e.g. Payment" aria-label="New feature name" style="flex:1"><button class="btn sec" type="submit">${ic('plus')}Add feature</button></form>
+   ${n>1?`<div class="field" style="margin-top:10px"><label>The next files you upload cover</label><div class="checks">${p.features.map(f=>`<label><input type="checkbox" name="upfeat" value="${f.id}" ${(p.upFeat||[]).includes(f.id)?'checked':''}>${esc(f.name)}</label>`).join('')}</div><span class="note">Nothing ticked: a new file goes into ${esc(p.features[0].name)}; a replaced file keeps its features.</span></div>`:''}</div>`}
 T.requirements=p=>{
   const a=p.analysis;
   const up=`<div class="card"><div class="card-h"><h2>Requirement sources</h2><span class="note push">PDF, DOCX or TXT · or paste text</span></div><div class="pad" style="display:grid;gap:16px">
+   ${featuresBox(p)}
    <div class="drop ${U.drag?'on':''}" id="drop">${ic('upload-cloud')}<b style="color:var(--ink)">Drop requirement files here</b><span>or</span><label class="btn sec sm" style="margin:0">${ic('paperclip')}Choose files<input type="file" id="file" accept=".pdf,.docx,.txt" multiple hidden></label><span class="note">PDF, DOCX or TXT, up to 20 MB. The text is read on the server.</span></div>
-   ${p.files.length?`<div class="tw" style="border:1px solid var(--line);border-radius:8px"><table><thead><tr><th>File name</th><th>Type</th><th>Size</th><th>Uploaded</th><th>Status</th><th></th></tr></thead><tbody>${p.files.map(f=>`<tr><td>${ic('file-text')} ${esc(f.name)}</td><td>${esc(f.type)}</td><td class="nw">${esc(f.size)}</td><td class="nw">${fdt(f.date)}</td><td>${badge(f.status)}</td><td class="act">${btn('Remove','rmFile',{cls:'danger sm',x:f.id,icon:'trash-2'})}</td></tr>`).join('')}</tbody></table></div>`:''}
+   ${p.files.length?`<div class="tw" style="border:1px solid var(--line);border-radius:8px"><table><thead><tr><th>File name</th><th>Type</th><th>Features</th><th>Size</th><th>Uploaded</th><th>Status</th><th></th></tr></thead><tbody>${p.files.map(f=>`<tr><td>${ic('file-text')} ${esc(f.name)}</td><td>${esc(f.type)}</td><td>${f.features.map(id=>`<span class="chip">${esc(featName(p,id))}</span>`).join(' ')} <button class="lnk" data-a="fileFeat" data-x="${f.id}">Change</button></td><td class="nw">${esc(f.size)}</td><td class="nw">${fdt(f.date)}</td><td>${badge(f.status)}</td><td class="act">${btn('Remove','rmFile',{cls:'danger sm',x:f.id,icon:'trash-2'})}</td></tr>`).join('')}</tbody></table></div>`:''}
    <div><div class="row" style="justify-content:space-between;margin-bottom:6px"><label for="paste" style="margin:0">Paste requirement text</label><button class="lnk" data-a="sampleText">Load Apex sample text</button></div><textarea id="paste" data-bind="paste" rows="5" placeholder="Paste user stories, BRD sections or acceptance criteria">${esc(p.pasted)}</textarea></div>
    <div class="row">${btn(a?'Re-run Requirement Analysis':'Analyze Requirements','run',{cls:'ai',x:'analyze',icon:'sparkles',why:U.busy?'An agent is already running.':gate(p,'analyze')})}${a?'<span class="note">Re-running creates a new version and marks linked documents Needs Review.</span>':''}</div>
   </div></div>`;
@@ -653,7 +682,7 @@ T.plan=p=>{
   const warn=p.planInfo&&p.planInfo.warnings.length?gateBox(`Check before approving: ${p.planInfo.warnings.map(esc).join(' ')}`):'';
   const notes=g||ed?'':`<div class="card" style="padding:16px var(--cx)"><label for="plan-notes"><b>Planning notes</b> <span class="note">(optional, used when the plan is generated)</span></label>
     <textarea id="plan-notes" data-bind="planNotes" rows="3" style="width:100%;margin-top:6px" placeholder="Team size, environments and URLs, browsers and devices, release date, effort. Anything not given here is written as 'To be confirmed'.">${esc(p.planNotes||'')}</textarea></div>`;
-  const top=`${g?gateBox(g):p.nr.plan?gateBox('Requirements changed after this plan was generated. Review it, then regenerate or edit and approve again.','red'):''}${warn}${notes}`;
+  const top=`${g?gateBox(g):p.nr.plan?gateBox('Requirements changed after this plan was generated. Review it, then regenerate or edit and approve again.','red'):''}${warn}${builtNote(p.planInfo)}${inputsNote(p,'plan')}${notes}`;
   if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('clipboard-list','No QA Test Plan yet','The QA Planning Agent drafts a 15-section plan from the approved requirements and answered clarifications.',btn('Generate QA Test Plan','run',{cls:'ai',x:'plan',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>QA Test Plan</h2>${docActions(p,'plan',{extra:ed?'':btn('Edit plan','editPlan',{cls:'sec',icon:'pencil'})+btn('Regenerate','run',{cls:'ai',x:'plan',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
   ${ed?`<div class="gate info" style="margin:16px var(--cx) 0">${ic('pencil')}<div>Editing ${c.st==='Approved'||c.st==='In Review'?`v${c.v} is ${c.st.toLowerCase()}, so saving creates v${c.v+1} (Draft).`:`v${c.v} (Draft). Saving updates this draft.`}</div></div>`:''}
@@ -665,7 +694,8 @@ T.scen=p=>{
   const info=p.scenInfo,review=info&&p.nr.scen?gateBox(`<b>These scenarios need review.</b><ul style="margin:6px 0 8px 18px">${info.reasons.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>Open each scenario with a changed link, check it, and save it. Then ${btn('Mark as reviewed','reviewScen',{cls:'sec sm',icon:'check'})}`,'red'):'';
   const gapList=info?[...info.uncovered.map(c=>`${c} has no scenario.`),...info.warnings.filter(w=>!/ has no scenario\./.test(w))]:[]; // uncovered is live; a stored "has no scenario" warning may be out of date
   const gaps=!review&&gapList.length?gateBox(`Check coverage: ${gapList.map(esc).join(' ')}`):'';
-  const bk=broken(p).scen,top=(g?gateBox(g):info?review+gaps:p.nr.scen?gateBox('Requirements changed after these scenarios were generated. Review and approve them again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} link${bk.length>1?'':'s'} to a deleted requirement. Edit ${bk.length>1?'them':'it'} to pick an existing REQ ID, or delete ${bk.length>1?'them':'it'}.`,'red'):'');
+  const bk=broken(p).scen,top0=(g?gateBox(g):info?review+gaps:p.nr.scen?gateBox('Requirements changed after these scenarios were generated. Review and approve them again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} link${bk.length>1?'':'s'} to a deleted requirement. Edit ${bk.length>1?'them':'it'} to pick an existing REQ ID, or delete ${bk.length>1?'them':'it'}.`,'red'):'');
+  const top=top0+builtNote(info)+inputsNote(p,'scenarios');
   if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('list-tree','No test scenarios yet','Scenarios are generated per module from the approved requirements and QA Test Plan.',btn('Generate Test Scenarios','run',{cls:'ai',x:'scen',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
   const mods=[...new Set(p.scen.map(s=>s.module))],list=p.scen.filter(s=>match(s,'sc')&&(!U.q.smod||s.module===U.q.smod)&&(!U.q.styp||s.type===U.q.styp)),show=mods.filter(m=>list.some(s=>s.module===m));
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>Test Scenarios <span class="note">(${p.scen.length})</span></h2>${docActions(p,'scen',{extra:btn('Regenerate','run',{cls:'ai',x:'scen',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
@@ -678,7 +708,8 @@ T.tc=p=>{
   const info=p.tcInfo,review=info&&p.nr.tc?gateBox(`<b>These test cases need review.</b><ul style="margin:6px 0 8px 18px">${info.reasons.map(t=>`<li>${esc(t)}</li>`).join('')}</ul>Open each test case with a changed scenario, check it, and save it. Then ${btn('Mark as reviewed','reviewTc',{cls:'sec sm',icon:'check'})}`,'red'):'';
   const gapList=info?[...info.uncovered.map(c=>`${c} has no test case.`),...info.warnings.filter(w=>!/ has no test case\./.test(w))]:[]; // uncovered is live; a stored "has no test case" warning may be out of date
   const gaps=!review&&gapList.length?gateBox(`Check coverage: ${gapList.map(esc).join(' ')}`):'';
-  const bk=broken(p).tc,top=(g?gateBox(g):info?review+gaps:p.nr.tc?gateBox('Scenarios or requirements changed after these test cases were generated. Review them and approve again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} point${bk.length>1?'':'s'} to a deleted scenario or requirement. Edit or delete ${bk.length>1?'them':'it'}.`,'red'):'');
+  const bk=broken(p).tc,top0=(g?gateBox(g):info?review+gaps:p.nr.tc?gateBox('Scenarios or requirements changed after these test cases were generated. Review them and approve again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} point${bk.length>1?'':'s'} to a deleted scenario or requirement. Edit or delete ${bk.length>1?'them':'it'}.`,'red'):'');
+  const top=top0+builtNote(info)+inputsNote(p,'test-cases');
   if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('list-checks','No test cases yet','Detailed positive, negative, boundary and edge-case test cases are generated from approved scenarios. IDs are assigned by the app, not the AI.',btn('Generate Test Cases','run',{cls:'ai',x:'tc',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
   const list=p.tc.filter(t=>match(t,'tcq')&&(!U.q.tcs||t.ts===U.q.tcs)&&(!U.q.tst||t.st===U.q.tst)&&(!U.q.tauto||t.auto===U.q.tauto));
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>Test Cases <span class="note">(${p.tc.length})</span></h2>${docActions(p,'tc',{extra:btn('Regenerate','run',{cls:'ai',x:'tc',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
@@ -767,9 +798,12 @@ function renderModal(){
   if(m.kind==='project'){const e=Object.assign({},m.edit?P():{},m.draft||{});h=`<form class="modal" id="projForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.edit?'Project settings':'Create New Project'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
    <div class="field"><label for="pn">Project Name *</label><input id="pn" maxlength="120" value="${esc(e.name||'')}" placeholder="e.g. Apex Checkout Phase 2">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div>
    <div class="field"><label for="pd">Project Description</label><textarea id="pd" rows="3" maxlength="2000" placeholder="What is being built and tested">${esc(e.desc||'')}</textarea></div>
+   <div class="field"><label for="pm">Workflow</label><select id="pm" style="width:100%"><option value="flexible" ${(e.mode||'flexible')==='flexible'?'selected':''}>Flexible: warn about unapproved inputs, let me go on</option><option value="guided" ${e.mode==='guided'?'selected':''}>Guided: block work on unapproved inputs</option></select></div>
    <div class="two"><div class="field"><label for="pc">Client / Organization</label><input id="pc" maxlength="120" value="${esc(e.client||'')}"></div><div class="field"><label for="pt">Project Type</label><select id="pt" style="width:100%">${['Web application','E-commerce web application','Mobile application','Web portal','API / Backend service','Desktop application'].map(o=>`<option ${o===e.type?'selected':''}>${o}</option>`).join('')}</select></div>
    <div class="field"><label for="ps">Start Date</label><input id="ps" type="date" value="${esc(e.start||today())}"></div><div class="field"><label for="pst">Project Status</label><select id="pst" style="width:100%">${['Not Started','In Progress','On Hold','Completed'].map(o=>`<option ${o===(e.status||'Not Started')?'selected':''}>${o}</option>`).join('')}</select></div></div></div>
    <div class="mf">${m.edit?`<button type="button" class="btn danger" data-a="delProject" style="margin-right:auto">${ic('trash-2')}Delete project</button>`:''}<button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">${m.edit?'Save changes':'Create project'}</button></div></form>`}
+  if(m.kind==='feat'){const f=p.features.find(z=>z.id===m.id)||{};h=`<form class="modal" id="featForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">Rename feature</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><div class="field"><label for="fn">Feature name *</label><input id="fn" maxlength="80" value="${esc(m.draft!=null?m.draft:f.name||'')}">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div></div><div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save</button></div></form>`}
+  if(m.kind==='fileFeat'){const f=p.files.find(z=>String(z.id)===String(m.id))||{features:[]};h=`<form class="modal" id="fileFeatForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">Features of ${esc(f.name||'')}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><div class="field"><label>This file covers *</label><div class="checks">${p.features.map(z=>`<label><input type="checkbox" name="ffeat" value="${z.id}" ${f.features.includes(z.id)?'checked':''}>${esc(z.name)}</label>`).join('')}</div>${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div><p class="note">Requirements are not moved. Re-run the analysis to use the new features.</p></div><div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save</button></div></form>`}
   if(m.kind==='req'){const r=m.id?p.reqs.find(x=>x.id===m.id):{};h=`<form class="modal" id="reqForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.id?'Edit '+m.id:'Add requirement'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
    ${p.reqApproved||cur(p,'plan')?gateBox('Changing requirements resets approval and marks linked documents Needs Review.'):''}
    <div class="two" style="margin-top:12px"><div class="field"><label for="rm">Module</label><input id="rm" value="${esc(r.module||'')}" list="mods"><datalist id="mods">${[...new Set(p.reqs.map(x=>x.module))].map(x=>`<option>${esc(x)}</option>`).join('')}</datalist></div><div class="field"><label for="rty">Type</label><select id="rty" style="width:100%">${['Functional','Non-functional'].map(o=>`<option ${o===r.type?'selected':''}>${o}</option>`).join('')}</select></div></div>
@@ -835,7 +869,7 @@ async function addFiles(list){
     if(f.size>20*1024*1024){toast(`${f.name} is over 20 MB. Split it or paste the relevant sections.`,'bad');continue}
     const same=z=>z.name.toLowerCase()===f.name.toLowerCase(),replacing=p.files.some(same);
     try{
-      const r=fileFromApi(await api.uploadFile(p.id,f));
+      const r=fileFromApi(await api.uploadFile(p.id,f,p.upFeat));
       p.files=p.files.filter(z=>!same(z)).concat(r);added++;
       if(r.status==='No text found')toast(`${r.name} has no readable text. It may be a scanned document. Paste the requirement text instead.`,'warn');
       else if(r.status==='Failed')toast(`${r.name} could not be read. It may be damaged or password protected.`,'bad');
@@ -843,6 +877,7 @@ async function addFiles(list){
     }catch(err){toast(err.message,'bad')}
   }
   if(!added)return;
+  try{await loadFeatures(p)}catch(err){toast(err.message,'bad')}
   if(p.status==='Not Started')p.status='In Progress';p.updated=now();if(p.analysis)toast('Files changed after analysis. Re-run the analysis to include them.','warn');log(p,'info',`Requirement files uploaded to ${p.name}`);save();render();
 }
 const SAMPLE_TEXT='Apex Checkout requirements (sample)\n\nCHK-01 As a shopper, I can add products to my shopping cart.\nCHK-02 As a shopper, I can update product quantities in my cart.\nCHK-03 As a shopper, I can remove products from my cart.\nCHK-05 As a shopper, I can apply a discount coupon.\nCHK-12 As a guest, I can proceed to checkout without an account.\nCHK-07 As a shopper, I can select a delivery address.\nCHK-09 As a shopper, I can complete payment.\nBRD 6.4 Payment should be processed quickly.';
@@ -851,7 +886,7 @@ document.addEventListener('click',e=>{
   if(a==='overlay'){if(e.target===el)closeModal();return}
   const p=el.dataset.p?P(el.dataset.p):m&&m.pid?P(m.pid):P();
   if(U.editPlan&&['go','tab','open'].includes(a)&&!(a==='tab'&&x==='plan')){confirmBox('Discard plan changes?','You have unsaved edits in the QA Test Plan.','Discard',()=>{U.editPlan=null;el.click()},true);return}
-  if(U.busy&&['editReq','editScen','editTc','delTc','reviewTc','delScen','delReq','editPlan','rmFile','approveReq','review','approve','markAns','editAns','reopenReq','delProject'].includes(a)){toast('Wait for the agent to finish first.','warn');return}
+  if(U.busy&&['editReq','editScen','editTc','delTc','reviewTc','delScen','delReq','editPlan','rmFile','approveReq','review','approve','markAns','editAns','reopenReq','delProject','featDel'].includes(a)){toast('Wait for the agent to finish first.','warn');return}
   switch(a){
   case 'retry':loadProjects();break;
   case 'go':closeModal();go(x);break;
@@ -881,7 +916,13 @@ document.addEventListener('click',e=>{
   case 'mdv':{const d=p.docs[m.k],v=d.versions.find(z=>z.v===m.v)||d.versions[d.versions.length-1];exportMd(p,m.k,v);break}
   case 'run-detail':U.modal={kind:'run',id:x};renderModal();break;
   case 'tpl':U.modal={kind:'tpl',i:+x};renderModal();break;
-  case 'rmFile':{const f=p.files.find(z=>String(z.id)===String(x));if(!f)break;confirmBox('Remove file?',`${f.name} will be removed from ${p.name}. Generated documents are not changed.`,'Remove',async()=>{try{await api.deleteFile(p.id,f.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}p.files=p.files.filter(z=>z.id!==f.id);log(p,'info',`${f.name} removed from ${p.name}`);save();render();toast('File removed.')},true);break}
+  case 'featEdit':U.modal={kind:'feat',pid:p.id,id:+x};renderModal();break;
+  case 'fileFeat':U.modal={kind:'fileFeat',pid:p.id,id:x};renderModal();break;
+  case 'featUp':case 'featDown':{const order=p.features.map(f=>f.id),i=order.indexOf(+x),j=a==='featUp'?i-1:i+1;if(i<0||j<0||j>=order.length)break;[order[i],order[j]]=[order[j],order[i]];
+    api.reorderFeatures(p.id,order).then(r=>{p.features=r;save();render()}).catch(err=>toast(err.message,'bad'));break}
+  case 'featDel':{const f=p.features.find(z=>z.id===+x);if(!f)break;const to=p.features.find(z=>z.id!==f.id);if(!to){toast('A project keeps at least one feature.','warn');break}
+    confirmBox('Delete feature?',`${f.name} will be deleted. Its ${f.requirement_count} requirement(s) and ${f.file_count} file(s) move to ${to.name}. Nothing else is removed.`,'Delete',async()=>{try{await api.deleteFeature(p.id,f.id);await loadFeatures(p)}catch(err){toast(err.message,'bad');return}log(p,'info',`Feature ${f.name} deleted in ${p.name}`);save();render();toast('Feature deleted.')},true);break}
+  case 'rmFile':{const f=p.files.find(z=>String(z.id)===String(x));if(!f)break;confirmBox('Remove file?',`${f.name} will be removed from ${p.name}. Generated documents are not changed.`,'Remove',async()=>{try{await api.deleteFile(p.id,f.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}p.files=p.files.filter(z=>z.id!==f.id);try{await loadFeatures(p)}catch(e){}log(p,'info',`${f.name} removed from ${p.name}`);save();render();toast('File removed.')},true);break}
   case 'sampleText':p.pasted=SAMPLE_TEXT;if(p.status==='Not Started')p.status='In Progress';save();render();toast('Sample requirement text loaded.');break;
   case 'saveAns':save();toast(`Answer for ${x} saved. It stays Open until you mark it answered.`);break;
   case 'sampleAns':{const q=p.qs.find(z=>z.id===x);q.answer=q.sample;save();render();$('ans-'+x)&&$('ans-'+x).focus();break}
@@ -906,12 +947,12 @@ document.addEventListener('click',e=>{
   case 'delScen':confirmBox(`Delete ${x}?`,`Test cases linked to ${x} stay, but will point to a missing scenario. This creates a new Draft version if the scenarios were approved.`,'Delete',async()=>{
     if(p.scenInfo){try{applyScen(p,await api.deleteScenario(p.id,x))}catch(err){if(err.status!==404)return toast(err.message,'bad')}}else p.scen=p.scen.filter(s=>s.id!==x);
     touched(p,'scen');log(p,'info',`${x} deleted in ${p.name}`);save();render();toast(`${x} deleted.`)},true);break;
-  case 'reviewScen':api.reviewScenarios(p.id).then(r=>{const wasApproved=st(p,'scen')==='Approved';applyScen(p,r);if(wasApproved)touched(p,'scen');log(p,'info',`${ME()} marked the scenarios as reviewed in ${p.name}`);save();render();toast('Scenarios marked as reviewed. You can approve them now.')}).catch(err=>toast(err.message,'bad'));break;
+  case 'reviewScen':{const go=ok=>api.reviewScenarios(p.id,ok).then(r=>{const wasApproved=st(p,'scen')==='Approved';applyScen(p,r);if(wasApproved)touched(p,'scen');log(p,'info',`${ME()} marked the scenarios as reviewed in ${p.name}`);save();render();toast('Scenarios marked as reviewed. You can approve them now.')}).catch(err=>{if(!askAccept(err,'Mark as reviewed anyway?',()=>go(true)))toast(err.message,'bad')});go(false);break}
   case 'editTc':U.modal={kind:'tc',pid:p.id,id:x};renderModal();break;
   case 'delTc':confirmBox(`Delete ${x}?`,'The RTM recalculates immediately. The ID will not be reused. This creates a new Draft version if the test cases were approved.','Delete',async()=>{
     if(p.tcInfo){try{applyTc(p,await api.deleteTestCase(p.id,x))}catch(err){if(err.status!==404)return toast(err.message,'bad')}}else{p.tc=p.tc.filter(t=>t.id!==x);p.retired=(p.retired||[]).concat(x)}
     touched(p,'tc');log(p,'warn',`${x} deleted in ${p.name}; RTM recalculated`);save();render();toast(`${x} deleted. RTM coverage is now ${coverage(p).pct}%.`)},true);break;
-  case 'reviewTc':api.reviewTestCases(p.id).then(r=>{const wasApproved=st(p,'tc')==='Approved';applyTc(p,r);if(wasApproved)touched(p,'tc');log(p,'info',`${ME()} marked the test cases as reviewed in ${p.name}`);save();render();toast('Test cases marked as reviewed. You can approve them now.')}).catch(err=>toast(err.message,'bad'));break;
+  case 'reviewTc':{const go=ok=>api.reviewTestCases(p.id,ok).then(r=>{const wasApproved=st(p,'tc')==='Approved';applyTc(p,r);if(wasApproved)touched(p,'tc');log(p,'info',`${ME()} marked the test cases as reviewed in ${p.name}`);save();render();toast('Test cases marked as reviewed. You can approve them now.')}).catch(err=>{if(!askAccept(err,'Mark as reviewed anyway?',()=>go(true)))toast(err.message,'bad')});go(false);break}
   case 'delProject':{closeModal();const pp=x?S.projects.find(z=>String(z.id)===String(x)):P();if(!pp)break; // from the Projects page (x) or from Project settings
     confirmBox(`Delete ${pp.name}?`,`${pp.name} and all its requirements, documents, versions and test cases are deleted. This cannot be undone.`,'Delete project',async()=>{
       try{await api.deleteProject(pp.id)}catch(err){if(err.status!==404){toast(err.message,'bad');return}}
@@ -931,6 +972,7 @@ document.addEventListener('change',e=>{
   const t=e.target,d=t.dataset;
   if(d.q!==undefined&&t.tagName==='SELECT'){U.q[d.q]=t.value;render();return}
   if(d.a==='pickProj'){S.cur=t.value;save();render();return}
+  if(t.name==='upfeat'){const p=P();p.upFeat=[...document.querySelectorAll('[name=upfeat]:checked')].map(c=>+c.value);save();return}
   if(t.id==='file'){addFiles(t.files);return}
   if(d.bind==='paste'){const p=P();if(p.pasted.trim()&&p.status==='Not Started')p.status='In Progress';save();render()}
 });
@@ -942,7 +984,7 @@ document.addEventListener('submit',async e=>{
   e.preventDefault();const f=e.target,m=U.modal,v=id=>($(id)?$(id).value:'').trim();
   if(f.id==='setForm'){if(!v('setName'))return toast('Name is required.','bad');S.settings.name=v('setName');S.settings.role=v('setRole')||'QA Engineer';S.settings.email=v('setEmail');save();render();toast('Profile saved.');return}
   if(f.id==='projForm'){
-    const o={name:v('pn'),desc:v('pd'),client:v('pc'),type:$('pt').value,start:v('ps'),status:$('pst').value};
+    const o={name:v('pn'),desc:v('pd'),client:v('pc'),type:$('pt').value,start:v('ps'),status:$('pst').value,mode:$('pm').value};
     m.draft=o; // keep what was typed if the form is redrawn with an error
     if(!o.name){m.err='Project name is required.';renderModal();return}
     if(m.saving)return;m.saving=true;
@@ -953,6 +995,15 @@ document.addEventListener('submit',async e=>{
     }catch(err){m.err=err.message;renderModal()}
     finally{m.saving=false}
     return}
+  if(f.id==='featAddForm'){const pr=P(),name=v('featName');if(!name)return toast('Type a feature name first.','warn');
+    try{await api.addFeature(pr.id,name);await loadFeatures(pr);save();render();toast(`${name} added.`)}catch(err){toast(err.message,'bad')}return}
+  if(f.id==='featForm'){const pr=P(m.pid),name=v('fn');m.draft=name;if(!name){m.err='Feature name is required.';renderModal();return}
+    try{await api.renameFeature(pr.id,m.id,name);await loadFeatures(pr)}catch(err){m.err=err.message;renderModal();return}
+    closeModal();save();render();toast('Feature renamed.');return}
+  if(f.id==='fileFeatForm'){const pr=P(m.pid),chosen=[...f.querySelectorAll('[name=ffeat]:checked')].map(c=>+c.value);
+    if(!chosen.length){m.err='Choose at least one feature.';renderModal();return}
+    try{await api.setFileFeatures(pr.id,m.id,chosen);await loadFeatures(pr)}catch(err){m.err=err.message;renderModal();return}
+    closeModal();save();render();toast('Features saved.');return}
   const p=P(m&&m.pid);
   if(f.id==='reqForm'){if(!v('rt')){m.err='Title is required.';renderModal();return}
     const o={module:v('rm')||'General',title:v('rt'),desc:v('rd'),type:$('rty').value,status:$('rs').value,source:v('rsrc')||'Manual entry'};
@@ -1000,7 +1051,7 @@ async function loadProjects(){
     const ids=new Set(S.projects.map(p=>String(p.id)));
     S.runs=S.runs.filter(r=>ids.has(String(r.pid)));
     S.activity=S.activity.filter(a=>a.pid==null||ids.has(String(a.pid)));
-    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadWorkspace(p);await loadPlan(p);await loadScen(p);await loadTc(p)}));
+    await Promise.all(S.projects.map(async p=>{p.files=(await api.listFiles(p.id)).map(fileFromApi);await loadFeatures(p);await loadWorkspace(p);await loadPlan(p);await loadScen(p);await loadTc(p)}));
     if(!S.projects.some(p=>String(p.id)===String(S.cur)))S.cur=S.projects.length?S.projects[0].id:null;
   }catch(e){U.err=e.message}
   U.loading=false;save();render();

@@ -6,6 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, StringConstraints
 
 from ..models.test_plan import PlanStatus
+from .built_from import BuiltFromRead
 
 
 class PlanGenerateIn(BaseModel):
@@ -36,6 +37,7 @@ class TestPlanRead(BaseModel):
     created_at: datetime
     approved_at: datetime | None
     needs_review: bool  # the requirements were approved again after this plan was made
+    built_from: list[BuiltFromRead]
 
 
 class PlanVersionRead(BaseModel):

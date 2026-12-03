@@ -32,5 +32,7 @@ class TestPlan(SQLModel, table=True):
     # When the requirements were approved at the time this plan was made. If the requirements are approved
     # again later, this no longer matches, and the plan needs review.
     requirements_approved_at: datetime | None = None
+    # What it was made from, as a list of {type, id, version, approved}; see services/built_from.py.
+    built_from: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)
     created_at: datetime = Field(default_factory=utc_now)
     approved_at: datetime | None = None

@@ -10,6 +10,7 @@ from ..models.project import Project, utc_now
 from ..models.requirement import Question, QuestionStatus, Requirement
 from ..models.scenario import Priority, Scenario, ScenarioRequirement, ScenarioSet, ScenarioType
 from ..models.test_plan import PlanStatus, TestPlan
+from . import built_from, workflow
 from .projects import get_project
 
 
@@ -21,7 +22,10 @@ class ScenarioNotFoundError(Exception):
     pass
 
 
-class ScenarioBlockedError(Exception):
+NO_REQUIREMENTS = "There are no requirements yet. Run the Requirement Analysis first."
+
+
+class ScenarioBlockedError(workflow.BlockedError):
     """Not allowed right now. str(error) is safe to show to the user."""
 
 
@@ -75,10 +79,14 @@ def describe(session: Session, scenario_set: ScenarioSet) -> dict[str, Any]:
 # ---- generating ----
 
 
-def generate(session: Session, project_id: int, provider: AIProvider) -> ScenarioSet:
-    """Draft a new set from the approved requirements and the approved plan. Nothing is saved if the AI fails."""
+def generate(session: Session, project_id: int, provider: AIProvider, accept_warnings: bool = False) -> ScenarioSet:
+    """Draft a new set from the requirements and the QA plan. Nothing is saved if the AI fails.
+
+    An unapproved plan or requirements are warnings (blocks in guided mode). With no plan at all the scenarios are
+    made from the requirements alone.
+    """
     project = get_project(session, project_id)
-    plan = _approved_plan_blocker(session, project)
+    plan = _inputs(session, project, accept_warnings)
     requirements = _requirements(session, project_id)
     data = agent.ScenarioInput(
         project_name=project.name,
@@ -90,7 +98,7 @@ def generate(session: Session, project_id: int, provider: AIProvider) -> Scenari
             {"requirement_code": q.requirement_code, "question": q.question, "answer": q.answer}
             for q in _answered(session, project_id)
         ],
-        plan_sections=[s for s in plan.sections if s["key"] in agent.PLAN_SECTIONS_USED],
+        plan_sections=[s for s in plan.sections if s["key"] in agent.PLAN_SECTIONS_USED] if plan else [],
     )
     result = agent.generate(provider, data)  # slow: the AI call happens here
 
@@ -101,8 +109,9 @@ def generate(session: Session, project_id: int, provider: AIProvider) -> Scenari
         warnings=result["warnings"],
         provider=provider.name,
         model=getattr(provider, "model", ""),
-        plan_id=plan.id,
+        plan_id=plan.id if plan else None,
         requirements_approved_at=project.requirements_approved_at,
+        built_from=built_from.record(built_from.requirements(project), built_from.plan(plan)),
     )
     session.add(scenario_set)
     session.flush()  # gives the set its id, inside the same transaction
@@ -157,14 +166,14 @@ def delete_scenario(session: Session, project_id: int, code: str) -> ScenarioSet
     return scenario_set
 
 
-def mark_reviewed(session: Session, project_id: int) -> ScenarioSet:
+def mark_reviewed(session: Session, project_id: int, accept_warnings: bool = False) -> ScenarioSet:
     """A person confirms the scenarios still hold after the requirements or plan changed.
 
     Allowed only when every link matches today's requirements (re-save a changed link to review it). The set then
     moves onto the current plan and requirements approval. An approved set is kept; the result is a new draft.
     """
     project = get_project(session, project_id)
-    plan = _approved_plan_blocker(session, project)
+    plan = _inputs(session, project, accept_warnings)
     current = latest_set(session, project_id)
     details = describe(session, current)
     if not details["needs_review"]:
@@ -178,20 +187,21 @@ def mark_reviewed(session: Session, project_id: int) -> ScenarioSet:
             f"Review the links to {', '.join(unresolved)} first: edit each scenario that covers them and save it."
         )
     scenario_set = _editable_set(session, project_id)
-    scenario_set.plan_id = plan.id
+    scenario_set.plan_id = plan.id if plan else None
     scenario_set.requirements_approved_at = project.requirements_approved_at
+    scenario_set.built_from = built_from.record(built_from.requirements(project), built_from.plan(plan))
     session.add(scenario_set)
     session.commit()
     session.refresh(scenario_set)
     return scenario_set
 
 
-def approve(session: Session, project_id: int) -> ScenarioSet:
+def approve(session: Session, project_id: int, accept_warnings: bool = False) -> ScenarioSet:
     project = get_project(session, project_id)
     scenario_set = latest_set(session, project_id)
     if scenario_set.status == PlanStatus.APPROVED:
         raise ScenarioBlockedError(f"Scenarios v{scenario_set.version} are already approved.")
-    _approved_plan_blocker(session, project)
+    _inputs(session, project, accept_warnings)
     details = describe(session, scenario_set)
     if details["needs_review"]:
         raise ScenarioBlockedError("These scenarios need review: " + " ".join(details["review_reasons"]))
@@ -208,17 +218,39 @@ def approve(session: Session, project_id: int) -> ScenarioSet:
 # ---- helpers ----
 
 
-def _approved_plan_blocker(session: Session, project: Project) -> TestPlan:
-    """The approved, up-to-date plan that scenarios are built on, or a clear reason why there is none."""
+def check_inputs(session: Session, project: Project) -> tuple[str | None, list[str], TestPlan | None]:
+    """(a reason scenarios can never be made now, or None; warnings a person may accept; the plan they would use).
+
+    Unapproved requirements, and a plan that is missing, not approved or out of date, are warnings. No requirements
+    at all is a block. With no plan the scenarios are made from the requirements alone.
+    """
+    count = session.exec(
+        select(func.count()).select_from(Requirement).where(Requirement.project_id == project.id)
+    ).one()
+    if not count:
+        return NO_REQUIREMENTS, [], None
+    warnings = []
     if project.requirements_approved_at is None:
-        raise ScenarioBlockedError("Approve the requirements first.")
+        warnings.append("Approve the requirements first.")
     plan = session.exec(
         select(TestPlan).where(TestPlan.project_id == project.id).order_by(TestPlan.version.desc()).limit(1)
     ).first()
     if plan is None or plan.status != PlanStatus.APPROVED:
-        raise ScenarioBlockedError("Approve the QA plan first. Scenarios are built on the approved plan.")
-    if plan.requirements_approved_at != project.requirements_approved_at:
-        raise ScenarioBlockedError("The QA plan needs review because the requirements changed. Update it first.")
+        warnings.append("Approve the QA plan first. Scenarios are built on the approved plan.")
+    elif plan.requirements_approved_at != project.requirements_approved_at:
+        warnings.append("The QA plan needs review because the requirements changed. Update it first.")
+    return None, warnings, plan
+
+
+def _inputs(session: Session, project: Project, accept_warnings: bool) -> TestPlan | None:
+    """The plan the scenarios are built on (none if there is no plan), after checking the inputs are ready.
+
+    Warnings are accepted in flexible mode and are locks in guided mode; a block is never accepted.
+    """
+    blocked, warnings, plan = check_inputs(session, project)
+    if blocked:
+        raise ScenarioBlockedError(blocked)
+    workflow.enforce(project, warnings, accept_warnings, ScenarioBlockedError)
     return plan
 
 
@@ -229,8 +261,8 @@ def _review_reasons(session: Session, scenario_set: ScenarioSet, project: Projec
     latest_plan = session.exec(
         select(TestPlan).where(TestPlan.project_id == project.id).order_by(TestPlan.version.desc()).limit(1)
     ).first()
-    if latest_plan is None or latest_plan.id != scenario_set.plan_id:
-        reasons.append("The QA plan changed after these scenarios were made.")
+    if scenario_set.plan_id is not None and (latest_plan is None or latest_plan.id != scenario_set.plan_id):
+        reasons.append("The QA plan changed after these scenarios were made.")  # none if made without a plan
     for scenario in scenarios:
         for link in scenario["requirements"]:
             if link["state"] == "missing":
@@ -255,6 +287,7 @@ def _editable_set(session: Session, project_id: int) -> ScenarioSet:
         provider="manual",
         plan_id=current.plan_id,
         requirements_approved_at=current.requirements_approved_at,
+        built_from=current.built_from,
     )
     session.add(copy)
     session.flush()

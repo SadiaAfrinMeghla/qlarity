@@ -88,8 +88,9 @@ def test_blocked_until_the_plan_is_approved(client, ai, monkeypatch):
     monkeypatch.setattr("backend.app.api.analysis.get_provider", lambda **kwargs: FakeProvider(answer=ANALYSIS))
     monkeypatch.setattr("backend.app.api.test_plans.get_provider", lambda **kwargs: FakeProvider(answer=PLAN))
     pid = client.post("/api/projects", json={"name": "New"}).json()["id"]
-    assert "requirements first" in client.post(url(pid)).json()["detail"]
+    assert "Run the Requirement Analysis first" in client.post(url(pid)).json()["detail"]  # nothing to build on
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "x"})
+    assert "Approve the requirements first" in client.post(url(pid)).json()["detail"]
     client.put(f"/api/projects/{pid}/questions/Q-01/answer", json={"answer": "Visa"})
     approve_requirements(client, pid)
     client.post(f"/api/projects/{pid}/test-plan")  # a draft plan is not enough

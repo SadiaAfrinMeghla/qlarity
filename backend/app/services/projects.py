@@ -5,7 +5,7 @@ from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..schemas.project import ProjectCreate, ProjectUpdate
-from . import uploads
+from . import features, uploads
 
 
 class ProjectNotFoundError(Exception):
@@ -41,6 +41,8 @@ def create_project(session: Session, data: ProjectCreate) -> Project:
     project = Project(**data.model_dump())
     session.add(project)
     _commit_or_name_taken(session, data.name)
+    features.default_feature(session, project.id)  # every project starts with the "General" feature
+    session.commit()
     session.refresh(project)
     return project
 

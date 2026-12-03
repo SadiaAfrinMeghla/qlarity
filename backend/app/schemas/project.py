@@ -1,7 +1,7 @@
 """Shapes of project data going in and out of the API."""
 
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_validator
 
@@ -22,6 +22,7 @@ ProjectName = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=120),
 ]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+WorkflowMode = Literal["flexible", "guided"]  # guided: the app blocks work on unapproved inputs; flexible: it warns
 
 
 class ProjectCreate(BaseModel):
@@ -33,6 +34,7 @@ class ProjectCreate(BaseModel):
     project_type: ShortText = "Web application"
     start_date: date | None = None
     status: ProjectStatus = ProjectStatus.NOT_STARTED
+    workflow_mode: WorkflowMode = "flexible"
 
 
 class ProjectUpdate(BaseModel):
@@ -44,8 +46,9 @@ class ProjectUpdate(BaseModel):
     project_type: ShortText | None = None
     start_date: date | None = None
     status: ProjectStatus | None = None
+    workflow_mode: WorkflowMode | None = None
 
-    @field_validator("name", "status", "description", "client", "project_type")
+    @field_validator("name", "status", "description", "client", "project_type", "workflow_mode")
     @classmethod
     def _not_null(cls, value):
         if value is None:
@@ -65,5 +68,6 @@ class ProjectRead(BaseModel):
     project_type: str
     start_date: date | None
     status: ProjectStatus
+    workflow_mode: WorkflowMode
     created_at: datetime
     updated_at: datetime

@@ -12,6 +12,7 @@ from ..schemas.test_case import ResultIn, TestCaseIn, TestCaseSetRead, TestCaseU
 from ..services import test_cases as service
 from ..services.projects import ProjectNotFoundError
 from .ai import ai_error
+from .blocked import AcceptWarnings, conflict
 
 router = APIRouter(prefix="/api/projects/{project_id}/test-cases", tags=["Test cases"])
 
@@ -38,7 +39,7 @@ def _http(error: Exception) -> HTTPException:
         return HTTPException(status.HTTP_404_NOT_FOUND, detail=f"Test case {error} not found.")
     if isinstance(error, service.TestCaseInvalidError):
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
-    return HTTPException(status.HTTP_409_CONFLICT, detail=str(error))
+    return conflict(error)
 
 
 @router.post(
@@ -48,12 +49,15 @@ def _http(error: Exception) -> HTTPException:
     summary="Generate test cases with the AI",
     responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
 )
-def generate(project_id: DbId, session: Session = Depends(get_session)):
-    """Needs approved, up-to-date test scenarios. Uses one AI request per 8 scenarios. Each run makes a new version."""
+def generate(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+    """Built from the test scenarios. Unapproved or out-of-date scenarios give a 409 with `warnings`; send
+    `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Uses one AI request per 8 scenarios."""
     try:
-        service.check_ready(session, project_id)  # a missing project or a gate is reported before the AI is loaded
+        service.check_ready(
+            session, project_id, accept_warnings
+        )  # a missing project or a gate is reported before the AI is loaded
         provider = get_provider()
-        return service.describe(session, service.generate(session, project_id, provider))
+        return service.describe(session, service.generate(session, project_id, provider, accept_warnings))
     except (ProjectNotFoundError, service.TestCaseBlockedError) as error:
         raise _http(error)
     except base.AIError as error:
@@ -125,10 +129,10 @@ def record_result(project_id: DbId, code: Code, data: ResultIn, session: Session
     "/review", response_model=TestCaseSetRead, summary="Mark the test cases as reviewed after a change",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def mark_reviewed(project_id: DbId, session: Session = Depends(get_session)):
+def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
     """Confirms the cases still hold for the current scenarios. Every scenario link must be OK first."""
     try:
-        return service.describe(session, service.mark_reviewed(session, project_id))
+        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings))
     except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
         raise _http(error)
 
@@ -137,8 +141,8 @@ def mark_reviewed(project_id: DbId, session: Session = Depends(get_session)):
     "/approval", response_model=TestCaseSetRead, summary="Approve the current test cases",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def approve(project_id: DbId, session: Session = Depends(get_session)):
+def approve(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
     try:
-        return service.describe(session, service.approve(session, project_id))
+        return service.describe(session, service.approve(session, project_id, accept_warnings))
     except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
         raise _http(error)

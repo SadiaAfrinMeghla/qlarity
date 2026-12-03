@@ -8,9 +8,12 @@ from ..models.analysis import Analysis
 from ..models.project import Project, utc_now
 from ..models.requirement import Question, QuestionStatus, Requirement
 from ..models.test_plan import PlanStatus, TestPlan
+from . import built_from, workflow
 from .projects import get_project
 
 SECTION_KEYS = {key for key, _, _ in qa_plan.SECTIONS}
+NO_REQUIREMENTS = "There are no requirements yet. Run the Requirement Analysis first."
+REQUIREMENTS_FIRST = "Approve the requirements first. The QA plan is based on approved requirements."
 
 
 class PlanNotFoundError(Exception):
@@ -21,7 +24,7 @@ class SectionNotFoundError(Exception):
     pass
 
 
-class PlanBlockedError(Exception):
+class PlanBlockedError(workflow.BlockedError):
     """The plan cannot be generated or approved right now. str(error) is safe to show to the user."""
 
 
@@ -30,11 +33,28 @@ def needs_review(plan: TestPlan, project: Project) -> bool:
     return plan.requirements_approved_at != project.requirements_approved_at
 
 
-def generate(session: Session, project_id: int, provider: AIProvider, notes: str = "") -> TestPlan:
-    """Draft a new plan version from the approved requirements. Nothing is saved if the AI fails."""
+def check_inputs(session: Session, project: Project) -> tuple[str | None, list[str]]:
+    """(a reason the plan can never be made now, or None; warnings a person may accept) for a new plan."""
+    count = session.exec(
+        select(func.count()).select_from(Requirement).where(Requirement.project_id == project.id)
+    ).one()
+    if not count:
+        return NO_REQUIREMENTS, []
+    return None, [REQUIREMENTS_FIRST] if project.requirements_approved_at is None else []
+
+
+def generate(
+    session: Session, project_id: int, provider: AIProvider, notes: str = "", accept_warnings: bool = False
+) -> TestPlan:
+    """Draft a new plan version from the requirements. Nothing is saved if the AI fails.
+
+    Unapproved requirements are a warning (a block in guided mode); no requirements at all is always a block.
+    """
     project = get_project(session, project_id)
-    if project.requirements_approved_at is None:
-        raise PlanBlockedError("Approve the requirements first. The QA plan is based on approved requirements.")
+    blocked, warnings = check_inputs(session, project)
+    if blocked:
+        raise PlanBlockedError(blocked)
+    workflow.enforce(project, warnings, accept_warnings, PlanBlockedError)
 
     data = _plan_input(session, project, notes)
     result = qa_plan.plan(provider, data)  # slow: the AI call happens here
@@ -47,6 +67,7 @@ def generate(session: Session, project_id: int, provider: AIProvider, notes: str
         provider=provider.name,
         model=getattr(provider, "model", ""),
         requirements_approved_at=project.requirements_approved_at,
+        built_from=built_from.record(built_from.requirements(project)),
     )
     session.add(plan)
     session.commit()
@@ -92,6 +113,7 @@ def update_section(session: Session, project_id: int, key: str, body: str) -> Te
             notes=current.notes,
             provider="manual",
             requirements_approved_at=current.requirements_approved_at,
+            built_from=current.built_from,
         )
     session.add(plan)
     session.commit()
@@ -99,15 +121,17 @@ def update_section(session: Session, project_id: int, key: str, body: str) -> Te
     return plan
 
 
-def approve(session: Session, project_id: int) -> TestPlan:
+def approve(session: Session, project_id: int, accept_warnings: bool = False) -> TestPlan:
     project = get_project(session, project_id)
     plan = latest(session, project_id)
     if plan.status == PlanStatus.APPROVED:
         raise PlanBlockedError(f"Plan v{plan.version} is already approved.")
+    warnings = []
     if project.requirements_approved_at is None:
-        raise PlanBlockedError("The requirements are not approved. Approve them before approving the plan.")
-    if needs_review(plan, project):
-        raise PlanBlockedError("The requirements changed after this plan was made. Generate the plan again.")
+        warnings.append("The requirements are not approved. Approve them before approving the plan.")
+    elif needs_review(plan, project):
+        warnings.append("The requirements changed after this plan was made. Generate the plan again.")
+    workflow.enforce(project, warnings, accept_warnings, PlanBlockedError)
     plan.status = PlanStatus.APPROVED
     plan.approved_at = utc_now()
     session.add(plan)

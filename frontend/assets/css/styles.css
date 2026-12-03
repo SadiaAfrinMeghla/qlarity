@@ -346,3 +346,8 @@ body.noicons .btn.only{width:auto;padding:0 10px}
 
 /* Phones: the sidebar becomes a scrollable row; give each icon a full tap target instead of squeezing them all together */
 @media(max-width:560px){.side .grp{flex:none;gap:4px}.side .nav{flex:0 0 44px;width:44px;height:44px}}
+
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--tint);border:1px solid var(--line);font-size:12px;margin:1px 0}
+.feats li{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.note.built{display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;color:var(--mute);font-size:13px}
+.note.built svg{width:14px;height:14px;margin-top:2px;flex:none}

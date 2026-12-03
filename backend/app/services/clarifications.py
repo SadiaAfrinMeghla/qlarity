@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..models.requirement import Question, QuestionStatus, Requirement, RequirementOrigin
-from . import exports
+from . import exports, features
 from .projects import get_project
 
 
@@ -112,7 +112,11 @@ def add_requirement(session: Session, project_id: int, fields: dict) -> Requirem
     while f"REQ-{number:03d}" in taken:
         number += 1
     requirement = Requirement(
-        project_id=project_id, code=f"REQ-{number:03d}", origin=RequirementOrigin.MANUAL, **fields
+        project_id=project_id,
+        code=f"REQ-{number:03d}",
+        origin=RequirementOrigin.MANUAL,
+        feature_id=features.default_feature(session, project_id).id,
+        **fields,
     )
     _clear_approval(session, project_id)
     session.add(requirement)

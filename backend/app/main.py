@@ -3,11 +3,24 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session, text
 
-from .api import ai, analysis, clarifications, projects, requirement_files, scenarios, test_cases, test_plans
+from .api import (
+    ai,
+    analysis,
+    clarifications,
+    features,
+    inputs,
+    projects,
+    requirement_files,
+    scenarios,
+    test_cases,
+    test_plans,
+)
+from .api.blocked import BlockedHTTPError
 from .core.config import FRONTEND_DIR
 from .db.session import get_session, init_db
 
@@ -27,6 +40,13 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(BlockedHTTPError)
+async def blocked_handler(request: Request, error: BlockedHTTPError) -> JSONResponse:
+    """A 409 that also says which warnings there are and whether the person can accept them."""
+    body = {"detail": error.detail, "warnings": error.warnings, "can_accept": error.can_accept}
+    return JSONResponse(body, status_code=error.status_code)
+
+
 @app.get("/api/health", tags=["Health"], summary="Check that the API and database are running")
 def health(session: Session = Depends(get_session)) -> dict[str, str]:
     """Returns ok when the server is up and the database answers."""
@@ -36,6 +56,8 @@ def health(session: Session = Depends(get_session)) -> dict[str, str]:
 
 app.include_router(projects.router)
 app.include_router(requirement_files.router)
+app.include_router(features.router)
+app.include_router(inputs.router)
 app.include_router(ai.router)
 app.include_router(analysis.router)
 app.include_router(clarifications.router)

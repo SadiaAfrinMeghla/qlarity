@@ -16,6 +16,7 @@ from ..models.requirement import Question, QuestionStatus, Requirement
 from ..models.scenario import Priority, ScenarioSet
 from ..models.test_case import Automation, ExecutionStatus, TestCase, TestCaseSet
 from ..models.test_plan import PlanStatus, TestPlan
+from . import built_from, workflow
 from . import scenarios as scenario_service
 from .projects import get_project
 
@@ -31,7 +32,10 @@ class TestCaseNotFoundError(Exception):
     __test__ = False
 
 
-class TestCaseBlockedError(Exception):
+NO_SCENARIOS = "There are no test scenarios yet. Generate the test scenarios first."
+
+
+class TestCaseBlockedError(workflow.BlockedError):
     """Not allowed right now. str(error) is safe to show to the user."""
 
     __test__ = False
@@ -93,17 +97,20 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
 # ---- generating ----
 
 
-def check_ready(session: Session, project_id: int) -> ScenarioSet:
-    """The approved scenarios to build on, or the reason there are none. Cheap: call it before loading the AI."""
-    return _approved_scenarios_blocker(session, get_project(session, project_id))
+def check_ready(session: Session, project_id: int, accept_warnings: bool = False) -> ScenarioSet:
+    """The scenarios to build on, or the reason there are none. Cheap: call it before loading the AI."""
+    return _scenarios_to_build_on(session, get_project(session, project_id), accept_warnings)
 
 
-def generate(session: Session, project_id: int, provider: AIProvider) -> TestCaseSet:
-    """Draft a new set from the approved, up-to-date scenarios. Nothing is saved if any AI request fails."""
+def generate(session: Session, project_id: int, provider: AIProvider, accept_warnings: bool = False) -> TestCaseSet:
+    """Draft a new set from the scenarios. Nothing is saved if any AI request fails.
+
+    Unapproved or out-of-date scenarios are a warning (a block in guided mode); no scenarios at all is a block.
+    """
     project = get_project(session, project_id)
-    scenario_set = check_ready(session, project_id)
+    scenario_set = check_ready(session, project_id, accept_warnings)
     details = scenario_service.describe(session, scenario_set)
-    plan = session.get(TestPlan, scenario_set.plan_id)
+    plan = session.get(TestPlan, scenario_set.plan_id) if scenario_set.plan_id else None
     data = agent.TestCaseInput(
         project_name=project.name,
         scenarios=[
@@ -133,6 +140,7 @@ def generate(session: Session, project_id: int, provider: AIProvider) -> TestCas
         provider=provider.name,
         model=getattr(provider, "model", ""),
         scenario_set_id=scenario_set.id,
+        built_from=built_from_inputs(session, project, scenario_set),
     )
     session.add(case_set)
     session.flush()  # gives the set its id, inside the same transaction
@@ -202,14 +210,14 @@ def record_result(session: Session, project_id: int, code: str, result: dict[str
 # ---- review and approval ----
 
 
-def mark_reviewed(session: Session, project_id: int) -> TestCaseSet:
+def mark_reviewed(session: Session, project_id: int, accept_warnings: bool = False) -> TestCaseSet:
     """A person confirms the cases still hold after the scenarios changed.
 
     Allowed only when every link matches today's scenarios (re-save a changed link to review it). The set then moves
     onto the current approved scenarios. An approved set is kept; the result is a new draft.
     """
     project = get_project(session, project_id)
-    scenario_set = _approved_scenarios_blocker(session, project)
+    scenario_set = _scenarios_to_build_on(session, project, accept_warnings)
     details = describe(session, latest_set(session, project_id))
     if not details["needs_review"]:
         raise TestCaseBlockedError("Nothing to review: these test cases already match the current scenarios.")
@@ -220,18 +228,19 @@ def mark_reviewed(session: Session, project_id: int) -> TestCaseSet:
         )
     case_set = _editable_set(session, project_id)
     case_set.scenario_set_id = scenario_set.id
+    case_set.built_from = built_from_inputs(session, project, scenario_set)
     session.add(case_set)
     session.commit()
     session.refresh(case_set)
     return case_set
 
 
-def approve(session: Session, project_id: int) -> TestCaseSet:
+def approve(session: Session, project_id: int, accept_warnings: bool = False) -> TestCaseSet:
     project = get_project(session, project_id)
     case_set = latest_set(session, project_id)
     if case_set.status == PlanStatus.APPROVED:
         raise TestCaseBlockedError(f"Test cases v{case_set.version} are already approved.")
-    _approved_scenarios_blocker(session, project)
+    _scenarios_to_build_on(session, project, accept_warnings)
     details = describe(session, case_set)
     if details["needs_review"]:
         raise TestCaseBlockedError("These test cases need review: " + " ".join(details["review_reasons"]))
@@ -248,16 +257,37 @@ def approve(session: Session, project_id: int) -> TestCaseSet:
 # ---- helpers ----
 
 
-def _approved_scenarios_blocker(session: Session, project: Project) -> ScenarioSet:
-    """The approved, up-to-date scenario set that test cases are built on, or a clear reason why there is none."""
+def check_inputs(session: Session, project: Project) -> tuple[str | None, list[str], ScenarioSet | None]:
+    """(a reason test cases can never be made now, or None; warnings a person may accept; the scenarios to use).
+
+    Scenarios that are not approved, or that need review, are warnings. Having no scenarios is a block.
+    """
     scenario_set = _latest_scenario_set(session, project.id)
-    if scenario_set is None or scenario_set.status != PlanStatus.APPROVED:
-        raise TestCaseBlockedError("Approve the test scenarios first. Test cases are built on the approved scenarios.")
-    if scenario_service.describe(session, scenario_set)["needs_review"]:
-        raise TestCaseBlockedError(
-            "The test scenarios need review because the plan or requirements changed. Update them first."
-        )
+    if scenario_set is None:
+        return NO_SCENARIOS, [], None
+    warnings = []
+    if scenario_set.status != PlanStatus.APPROVED:
+        warnings.append("Approve the test scenarios first. Test cases are built on the approved scenarios.")
+    elif scenario_service.describe(session, scenario_set)["needs_review"]:
+        warnings.append("The test scenarios need review because the plan or requirements changed. Update them first.")
+    return None, warnings, scenario_set
+
+
+def _scenarios_to_build_on(session: Session, project: Project, accept_warnings: bool) -> ScenarioSet:
+    """The newest scenario set, after checking it is ready. Warnings are accepted in flexible mode, locks in guided."""
+    blocked, warnings, scenario_set = check_inputs(session, project)
+    if blocked:
+        raise TestCaseBlockedError(blocked)
+    workflow.enforce(project, warnings, accept_warnings, TestCaseBlockedError)
     return scenario_set
+
+
+def built_from_inputs(session: Session, project: Project, scenario_set: ScenarioSet) -> list[dict[str, Any]]:
+    """The inputs the cases are made from: the scenarios, the plan they were built on, and the requirements."""
+    plan = session.get(TestPlan, scenario_set.plan_id) if scenario_set.plan_id else None
+    return built_from.record(
+        built_from.scenarios(scenario_set), built_from.plan(plan), built_from.requirements(project)
+    )
 
 
 def _review_reasons(case_set: TestCaseSet, current_set: ScenarioSet | None, cases: list) -> list[str]:
@@ -294,6 +324,7 @@ def _editable_set(session: Session, project_id: int) -> TestCaseSet:
         warnings=[],
         provider="manual",
         scenario_set_id=current.scenario_set_id,
+        built_from=current.built_from,
     )
     session.add(copy)
     session.flush()

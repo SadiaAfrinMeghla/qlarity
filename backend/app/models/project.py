@@ -30,3 +30,5 @@ class Project(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     requirements_approved_at: datetime | None = None  # set when a person approves; cleared when anything changes
+    # "flexible": the app warns about unapproved inputs and lets you go on. "guided": it blocks instead.
+    workflow_mode: str = "flexible"
