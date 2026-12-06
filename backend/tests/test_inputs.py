@@ -27,37 +27,36 @@ def test_flexible_mode_lists_warnings_and_what_it_would_use(client, ais):  # noq
     pid = make_project(client)  # analysed, not approved
     plan = check(client, pid, "plan")
     assert plan["can_create"] is True and plan["blocked"] == "" and plan["mode"] == "flexible"
-    assert len(plan["warnings"]) == 1 and "Approve the requirements first" in plan["warnings"][0]
+    assert len(plan["warnings"]) == 1 and "Approve the requirements first" in plan["warnings"][0]  # v1 needs no cases
     assert kinds(plan) == [("requirements", None, False)]
 
     scenarios = check(client, pid, "scenarios")
-    assert scenarios["can_create"] is True and len(scenarios["warnings"]) == 2
-    assert kinds(scenarios) == [("requirements", None, False)]  # no plan yet, so only the requirements
+    assert scenarios["can_create"] is True and len(scenarios["warnings"]) == 1  # no plan needed
+    assert kinds(scenarios) == [("requirements", None, False)]
 
 
 def test_nothing_to_warn_about_when_everything_is_approved(client, ais):  # noqa: F811
     pid = make_project(client, approved=True)
-    assert check(client, pid, "plan")["warnings"] == []
-    client.post(api(pid, "test-plan"))
-    client.post(api(pid, "test-plan/approval"))
     scenarios = check(client, pid, "scenarios")
-    assert scenarios["warnings"] == [] and kinds(scenarios) == [("requirements", None, True), ("plan", 1, True)]
+    assert scenarios["warnings"] == [] and kinds(scenarios) == [("requirements", None, True)]
     client.post(api(pid, "scenarios"))
     client.post(api(pid, "scenarios/approval"))
     cases = check(client, pid, "test-cases")
-    assert cases["warnings"] == [] and kinds(cases) == [
-        ("scenarios", 1, True),
-        ("plan", 1, True),
-        ("requirements", None, True),
-    ]
+    assert cases["warnings"] == [] and kinds(cases) == [("scenarios", 1, True), ("requirements", None, True)]
+    client.post(api(pid, "test-cases"))
+    client.post(api(pid, "test-cases/approval"))
+    plan = check(client, pid, "plan")
+    assert plan["warnings"] == [] and kinds(plan) == [("requirements", None, True), ("test_cases", 1, True)]
 
 
-def test_it_suggests_the_newest_plan_even_when_it_is_a_draft(client, ais):  # noqa: F811
+def test_it_suggests_the_newest_test_cases_even_when_they_are_a_draft(client, ais):  # noqa: F811
     pid = make_project(client, approved=True)
-    client.post(api(pid, "test-plan"))
-    body = check(client, pid, "scenarios")
-    assert kinds(body) == [("requirements", None, True), ("plan", 1, False)]
-    assert body["warnings"] == ["Approve the QA plan first. Scenarios are built on the approved plan."]
+    client.post(api(pid, "scenarios"))
+    client.post(api(pid, "scenarios/approval"))
+    client.post(api(pid, "test-cases"))
+    body = check(client, pid, "plan")
+    assert kinds(body) == [("requirements", None, True), ("test_cases", 1, False)]
+    assert body["warnings"] == []  # draft test cases are not a problem: the plan uses estimates for them
 
 
 def test_guided_mode_turns_warnings_into_a_lock(client, ais):  # noqa: F811

@@ -6,7 +6,9 @@ from .project import Project, ProjectStatus
 from .requirement import Question, QuestionStatus, Requirement, RequirementOrigin
 from .requirement_file import FileStatus, RequirementFile
 from .scenario import Priority, Scenario, ScenarioRequirement, ScenarioSet, ScenarioType
+from .template import Template
 from .test_case import Automation, ExecutionStatus, TestCase, TestCaseSet
+from .test_case_format import TestCaseFormat
 from .test_plan import PlanStatus, TestPlan
 
 __all__ = [
@@ -30,7 +32,9 @@ __all__ = [
     "ScenarioRequirement",
     "ScenarioSet",
     "ScenarioType",
+    "Template",
     "TestCase",
+    "TestCaseFormat",
     "TestCaseSet",
     "TestPlan",
 ]

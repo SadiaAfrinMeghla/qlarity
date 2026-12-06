@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
+from ..models.test_case_format import TestCaseFormat
 from ..schemas.project import ProjectCreate, ProjectUpdate
 from . import features, uploads
 
@@ -14,6 +15,10 @@ class ProjectNotFoundError(Exception):
 
 class ProjectNameTakenError(Exception):
     """Another project already uses this name (case-insensitive)."""
+
+
+class FormatNotFoundError(Exception):
+    """No test case format has this id."""
 
 
 def list_projects(session: Session) -> list[Project]:
@@ -61,10 +66,15 @@ def update_project(session: Session, project_id: int, data: ProjectUpdate) -> Pr
     changes = data.model_dump(exclude_unset=True)
     # Keep only fields whose value really differs, so an edit that changes nothing
     # (e.g. {} or re-saving the form as-is) does not move updated_at.
-    changes = {k: v for k, v in changes.items() if v is not None or k == "start_date"}
+    changes = {k: v for k, v in changes.items() if v is not None or k in ("start_date", "test_case_format_id")}
     changes = {k: v for k, v in changes.items() if getattr(project, k) != v}
     if not changes:
         return project
+    if (
+        changes.get("test_case_format_id") is not None
+        and session.get(TestCaseFormat, changes["test_case_format_id"]) is None
+    ):
+        raise FormatNotFoundError(changes["test_case_format_id"])
     if "name" in changes:
         _check_name_free(session, changes["name"], exclude_id=project_id)
     for field, value in changes.items():

@@ -1,7 +1,12 @@
-"""QA Test Plan Agent: drafts a test plan from approved requirements and answered clarifications."""
+"""QA Test Plan Agent: drafts the test plan from approved requirements, answers and, where they exist, the real
+numbers of approved test cases.
+
+The plan is written early (v1, effort estimated from the requirements) and updated as test cases are approved, so
+each feature is planned either on an estimate or on its real test case counts.
+"""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..ai.base import AIBadResponseError, AIProvider
@@ -13,10 +18,10 @@ SECTIONS: list[tuple[str, str, str]] = [
     ("introduction", "Introduction", "Purpose of this plan and what it is based on."),
     ("overview", "Project Overview", "What the product or feature does and its main modules."),
     ("objectives", "Testing Objectives", "What testing must prove, as a short bullet list."),
-    ("scope", "Scope of Testing", "In-scope modules, each with its requirement codes (REQ-001 ...)."),
+    ("scope", "Scope of Testing", "In-scope features, each with its requirement codes, and test cases if counted."),
     ("out_of_scope", "Out of Scope", "What will not be tested in this cycle, and why."),
     ("test_types", "Testing Types", "Functional, negative, boundary, edge cases, regression and other types to run."),
-    ("approach", "Testing Approach", "How scenarios and test cases will be designed and prioritised."),
+    ("approach", "Testing Approach", "How scenarios and test cases are designed per feature, and run by priority."),
     ("frontend", "Frontend Testing", "UI, validation messages, browsers and devices, accessibility, usability."),
     ("backend", "Backend and API Testing", "APIs, business rules, data, integrations, error handling, security."),
     ("environment", "Test Environment", "Environments, URLs, browsers and devices. Only what the notes give."),
@@ -25,7 +30,7 @@ SECTIONS: list[tuple[str, str, str]] = [
     ("exit_criteria", "Exit Criteria", "What must be true before testing is complete."),
     ("risks", "Risks and Mitigation", "Testing risks found in the requirements and answers, each with a mitigation."),
     ("roles", "Roles and Responsibilities", "Who does what. Only names and roles the notes give."),
-    ("effort", "Estimated QA Effort", "Effort and schedule. Only from the notes; otherwise to be confirmed."),
+    ("effort", "Estimated QA Effort", "Per feature: real test case counts, or an estimate from requirements."),
     ("assumptions", "Assumptions and Dependencies", "Assumptions made and what testing depends on."),
 ]
 
@@ -37,6 +42,11 @@ Rules:
 - Facts that only the team can know (environments, people, dates, effort) come from the planning notes. If the
   notes do not give them, write "{TO_CONFIRM}" for that point.
 - Refer to requirements by their codes (REQ-001 ...) exactly as given. Never make up a code.
+- Each feature is marked ACTUAL or ESTIMATE. For an ACTUAL feature, use its exact test case counts in scope,
+  approach and effort. For an ESTIMATE feature, its test cases are not ready: estimate its effort from its number
+  of requirements, label it clearly as an estimate to be updated once its test cases are approved, and never write
+  a test case count for it. Calculate hours only if the notes give a time per test case or requirement, or a team
+  size, and show the calculation. Otherwise write "{TO_CONFIRM}" for the hours.
 - Cover both the frontend (screens, validation, browsers, accessibility) and the backend (APIs, business rules,
   data, integrations, security) wherever the requirements involve them.
 - Use the answered clarifications: they are confirmed rules and must shape scope, risks and test data.
@@ -62,6 +72,9 @@ class PlanInput:
     requirements: list[dict[str, str]]  # code, module, type, title, description
     answers: list[dict[str, str]]  # requirement_code, question, answer
     notes: str = ""
+    # Per feature: name, requirements (codes), basis ("actual" or "estimate"), reason, scenarios, test_cases and
+    # by_priority. Counted by the app; scenarios and test cases are 0 for an estimate.
+    features: list[dict[str, Any]] = field(default_factory=list)
 
 
 def build_content(data: PlanInput) -> str:
@@ -77,6 +90,22 @@ def build_content(data: PlanInput) -> str:
         lines.append(f"- {r['code']} [{r['module']}, {r['type']}] {r['title']}{detail}")
     lines += ["", "Answered clarifications (confirmed rules):"]
     lines += [f"- {a['requirement_code']}: {a['question']} -> {a['answer']}" for a in data.answers] or ["- None"]
+    if data.features:
+        lines += ["", "Features (ACTUAL: exact counts of approved test cases; ESTIMATE: plan from the requirements):"]
+        for f in data.features:
+            codes = ", ".join(f["requirements"]) or "none"
+            if f.get("basis", "actual") == "actual":
+                p = f["by_priority"]
+                lines.append(
+                    f"- {f['name']} [ACTUAL]: requirements {codes}; {f['scenarios']} scenarios; "
+                    f"{f['test_cases']} test cases (High {p['High']}, Medium {p['Medium']}, Low {p['Low']})"
+                )
+            else:
+                lines.append(
+                    f"- {f['name']} [ESTIMATE, {f['reason']}]: {len(f['requirements'])} requirements ({codes})"
+                )
+        total = sum(f["test_cases"] for f in data.features)
+        lines.append(f"- Total: {total} approved test cases")
     lines += ["", "Planning notes from the QA team:", data.notes.strip() or "None given."]
     return "\n".join(lines)
 

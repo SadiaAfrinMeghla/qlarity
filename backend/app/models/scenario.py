@@ -43,7 +43,14 @@ class ScenarioSet(SQLModel, table=True):
     # The baseline: which approved plan and which requirements approval this set was built on.
     plan_id: int | None = Field(default=None, foreign_key="test_plans.id", ondelete="SET NULL")
     requirements_approved_at: datetime | None = None
+    # {requirement code: fingerprint} when this set was made or last reviewed; see services/fingerprints.py.
+    requirement_fingerprints: dict[str, str] = Field(
+        default_factory=dict, sa_type=JSON, sa_column_kwargs={"server_default": "{}"}
+    )
     built_from: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)  # what it was made from
+    # The features whose scenarios a person approved in this version. The set's status is Approved when every
+    # feature with scenarios is in this list; a new version keeps the approvals of the features it did not change.
+    approved_features: list[int] = Field(default_factory=list, sa_type=JSON, sa_column_kwargs={"server_default": "[]"})
     created_at: datetime = Field(default_factory=utc_now)
     approved_at: datetime | None = None
 
@@ -71,4 +78,7 @@ class ScenarioRequirement(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     scenario_id: int = Field(foreign_key="scenarios.id", ondelete="CASCADE", index=True)
     requirement_code: str = Field(max_length=20, index=True)  # REQ-002: what people see; the RTM counts by it
-    requirement_title: str = ""  # the title when the link was made, to detect a changed requirement
+    requirement_title: str = ""  # the title when the link was made, to word the "changed" message
+    # The requirement's fingerprint when the link was made or last saved. Empty on links older than fingerprints,
+    # which fall back to comparing titles.
+    requirement_fingerprint: str = Field(default="", sa_column_kwargs={"server_default": ""})

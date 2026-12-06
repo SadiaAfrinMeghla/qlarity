@@ -52,6 +52,13 @@ class TestCaseSet(SQLModel, table=True):
     # The baseline: the approved scenario set these cases were built on.
     scenario_set_id: int | None = Field(default=None, foreign_key="scenario_sets.id", ondelete="SET NULL")
     built_from: list[dict[str, Any]] = Field(default_factory=list, sa_type=JSON)  # what it was made from
+    # The features whose test cases a person approved in this version (see ScenarioSet.approved_features).
+    approved_features: list[int] = Field(default_factory=list, sa_type=JSON, sa_column_kwargs={"server_default": "[]"})
+    # {scenario code: [feature id, fingerprint]} for the scenarios each feature's cases were made or reviewed on.
+    # Kept per feature, so making one feature's cases never hides a change in another feature's scenarios.
+    scenario_prints: dict[str, list[Any]] = Field(
+        default_factory=dict, sa_type=JSON, sa_column_kwargs={"server_default": "{}"}
+    )
     created_at: datetime = Field(default_factory=utc_now)
     approved_at: datetime | None = None
 
@@ -78,6 +85,8 @@ class TestCase(SQLModel, table=True):
     expected_result: str = ""
     priority: Priority = Priority.MEDIUM
     automation: Automation = Automation.NO
+    # The format's extra columns, by column name ({"Module / Pages": "Rotating Globe", "Admin / User": "Admin"}).
+    fields: dict[str, str] = Field(default_factory=dict, sa_type=JSON, sa_column_kwargs={"server_default": "{}"})
 
     # Execution: recorded by testers; never changes the version or the approval.
     actual_result: str = ""

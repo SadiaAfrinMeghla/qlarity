@@ -2,17 +2,21 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlmodel import Session
 
 from ..ai import base
 from ..ai.factory import get_provider
 from ..db.session import get_session
 from ..schemas.test_case import ResultIn, TestCaseIn, TestCaseSetRead, TestCaseUpdate, TestCaseVersionRead
+from ..services import test_case_export
 from ..services import test_cases as service
+from ..services.features import FeatureNotFoundError
 from ..services.projects import ProjectNotFoundError
 from .ai import ai_error
 from .blocked import AcceptWarnings, conflict
+
+FeatureId = Annotated[int | None, Query(ge=1, le=2**63 - 1, description="Only this feature; empty: all features")]
 
 router = APIRouter(prefix="/api/projects/{project_id}/test-cases", tags=["Test cases"])
 
@@ -42,6 +46,25 @@ def _http(error: Exception) -> HTTPException:
     return conflict(error)
 
 
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get(
+    "/export.xlsx",
+    summary="Download the test cases as Excel, in the project's format",
+    responses=NOT_FOUND,
+    response_class=Response,
+)
+def export_xlsx(project_id: DbId, session: Session = Depends(get_session)):
+    """The latest version, laid out in the project's test case format: one sheet per feature when its IDs are
+    numbered per feature, with the format's columns, header look, merged grouping cells and dropdowns."""
+    try:
+        content, filename = test_case_export.export(session, project_id)
+    except NOT_FOUND_ERRORS as error:
+        raise _http(error)
+    return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
 @router.post(
     "",
     response_model=TestCaseSetRead,
@@ -49,15 +72,22 @@ def _http(error: Exception) -> HTTPException:
     summary="Generate test cases with the AI",
     responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
 )
-def generate(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
-    """Built from the test scenarios. Unapproved or out-of-date scenarios give a 409 with `warnings`; send
-    `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Uses one AI request per 8 scenarios."""
+def generate(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
+    """Built from the test scenarios (all, or one feature's). Unapproved or out-of-date scenarios give a 409 with
+    `warnings`; send `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Uses one AI request per
+    8 scenarios. With `feature_id`, only that feature's test cases are replaced; the others keep their results."""
     try:
-        service.check_ready(
-            session, project_id, accept_warnings
-        )  # a missing project or a gate is reported before the AI is loaded
+        service.check_ready(session, project_id, accept_warnings, feature_id)  # gates before the AI is loaded
         provider = get_provider()
-        return service.describe(session, service.generate(session, project_id, provider, accept_warnings))
+        case_set = service.generate(session, project_id, provider, accept_warnings, feature_id)
+        return service.describe(session, case_set)
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (ProjectNotFoundError, service.TestCaseBlockedError) as error:
         raise _http(error)
     except base.AIError as error:
@@ -129,10 +159,17 @@ def record_result(project_id: DbId, code: Code, data: ResultIn, session: Session
     "/review", response_model=TestCaseSetRead, summary="Mark the test cases as reviewed after a change",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+def mark_reviewed(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
     """Confirms the cases still hold for the current scenarios. Every scenario link must be OK first."""
     try:
-        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings))
+        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings, feature_id))
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
         raise _http(error)
 
@@ -141,8 +178,17 @@ def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, ses
     "/approval", response_model=TestCaseSetRead, summary="Approve the current test cases",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def approve(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+def approve(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
+    """Approves every feature's test cases, or only one feature's (`feature_id`). The version counts as Approved
+    when every feature in it is approved."""
     try:
-        return service.describe(session, service.approve(session, project_id, accept_warnings))
+        return service.describe(session, service.approve(session, project_id, accept_warnings, feature_id))
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (*NOT_FOUND_ERRORS, service.TestCaseBlockedError) as error:
         raise _http(error)

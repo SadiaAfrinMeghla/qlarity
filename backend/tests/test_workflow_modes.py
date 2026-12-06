@@ -54,7 +54,7 @@ def test_a_plan_from_unapproved_requirements_needs_the_warning_accepted(client, 
     refused = client.post(api(pid, "test-plan"))
     body = refused.json()
     assert refused.status_code == 409 and body["can_accept"] is True
-    assert body["warnings"] == [body["detail"]] and "Approve the requirements first" in body["detail"]
+    assert body["detail"] == " ".join(body["warnings"]) and "Approve the requirements first" in body["detail"]
     assert ais["test_plans"].calls == []  # no AI quota used
 
     made = client.post(accept(api(pid, "test-plan")))
@@ -70,13 +70,9 @@ def test_a_plan_can_be_approved_on_unapproved_requirements_when_accepted(client,
     assert client.post(accept(api(pid, "test-plan/approval"))).json()["status"] == "Approved"
 
 
-def test_scenarios_can_be_made_without_a_plan_when_accepted(client, ais):
+def test_scenarios_need_no_plan(client, ais):
     pid = make_project(client, approved=True)
-    refused = client.post(api(pid, "scenarios"))
-    assert refused.status_code == 409 and refused.json()["can_accept"] is True
-    assert "Approve the QA plan first" in refused.json()["detail"]
-
-    made = client.post(accept(api(pid, "scenarios")))
+    made = client.post(api(pid, "scenarios"))  # nothing to accept: the plan comes after the test cases
     assert made.status_code == 201
     body = made.json()
     assert [e["type"] for e in body["built_from"]] == ["requirements"]  # no plan to record
@@ -94,18 +90,22 @@ def test_a_plan_added_later_does_not_flag_scenarios_made_without_one(client, ais
     assert scenarios["needs_review"] is False and scenarios["review_reasons"] == []
 
 
-def test_scenarios_from_a_draft_plan_record_that_it_was_a_draft(client, ais):
+def test_a_plan_from_draft_test_cases_uses_estimates_and_records_the_draft(client, ais):
     pid = make_project(client, approved=True)
-    client.post(api(pid, "test-plan"))
-    client.post(accept(api(pid, "scenarios")))
-    built_from = client.get(api(pid, "scenarios")).json()["built_from"]
-    assert [(e["type"], e["approved"]) for e in built_from] == [("requirements", True), ("plan", False)]
+    client.post(api(pid, "scenarios"))
+    client.post(api(pid, "scenarios/approval"))
+    client.post(api(pid, "test-cases"))  # a draft
+    plan = client.post(api(pid, "test-plan"))  # nothing to accept: the plan does not wait for test cases
+    assert plan.status_code == 201
+    built_from = plan.json()["built_from"]
+    assert [(e["type"], e["approved"]) for e in built_from] == [("requirements", True), ("test_cases", False)]
+    status = next(s for s in plan.json()["sections"] if s["key"] == "design_status")["body"]
+    assert "| General | 2 | - | - | Estimate (test cases not approved yet) |" in status
+    assert "[ESTIMATE, test cases not approved yet]" in ais["test_plans"].calls[0]["content"]
 
 
 def test_test_cases_from_draft_scenarios_need_the_warning_accepted(client, ais):
     pid = make_project(client, approved=True)
-    client.post(api(pid, "test-plan"))
-    client.post(accept(api(pid, "test-plan/approval")))
     client.post(api(pid, "scenarios"))
     refused = client.post(api(pid, "test-cases"))
     assert refused.status_code == 409 and refused.json()["can_accept"] is True
@@ -117,11 +117,13 @@ def test_test_cases_from_draft_scenarios_need_the_warning_accepted(client, ais):
     assert [(e["type"], e["approved"]) for e in made.json()["built_from"]][0] == ("scenarios", False)
 
 
-def test_several_warnings_are_listed_together(client, ais):
-    pid = make_project(client)  # requirements not approved, and no plan
-    refused = client.post(api(pid, "scenarios")).json()
-    assert len(refused["warnings"]) == 2
-    assert "Approve the requirements first" in refused["detail"] and "Approve the QA plan first" in refused["detail"]
+def test_the_plan_needs_no_test_cases(client, ais):
+    pid = make_project(client, approved=True)  # requirements approved, nothing else yet
+    plan = client.post(api(pid, "test-plan"))
+    assert plan.status_code == 201  # plan v1, written early
+    sent = ais["test_plans"].calls[0]["content"]
+    assert "[ESTIMATE, test cases not designed yet]: 2 requirements (REQ-001, REQ-002)" in sent
+    assert client.post(api(pid, "test-plan/approval")).status_code == 200  # and it can be approved
 
 
 # ---- what is never a warning ----
@@ -146,8 +148,6 @@ def test_no_scenarios_blocks_test_cases_even_when_accepted(client, ais):
 
 def test_a_set_that_needs_review_still_cannot_be_approved(client, ais):
     pid = make_project(client, approved=True)
-    client.post(api(pid, "test-plan"))
-    client.post(accept(api(pid, "test-plan/approval")))
     client.post(api(pid, "scenarios"))
     client.patch(api(pid, "requirements/REQ-001"), json={"title": "Add items to the basket"})  # changes a linked title
     response = client.post(accept(api(pid, "scenarios/approval")))
@@ -168,19 +168,37 @@ def test_guided_mode_blocks_and_accepting_changes_nothing(client, ais):
 
 
 def test_guided_mode_reports_the_first_problem_only(client, ais):
-    pid = make_project(client, "guided")  # requirements unapproved and no plan
+    pid = make_project(client, "guided")  # requirements unapproved and no test cases
     detail = client.post(api(pid, "scenarios")).json()["detail"]
     assert detail == "Approve the requirements first."
 
 
 def test_guided_mode_works_when_everything_is_approved(client, ais):
     pid = make_project(client, "guided", approved=True)
-    assert client.post(api(pid, "test-plan")).status_code == 201
-    assert client.post(api(pid, "test-plan/approval")).status_code == 200
     assert client.post(api(pid, "scenarios")).status_code == 201
     assert client.post(api(pid, "scenarios/approval")).status_code == 200
     assert client.post(api(pid, "test-cases")).status_code == 201
     assert client.post(api(pid, "test-cases/approval")).status_code == 200
+    assert client.post(api(pid, "test-plan")).status_code == 201  # last
+    assert client.post(api(pid, "test-plan/approval")).status_code == 200
+
+
+def test_guided_mode_allows_plan_v1_and_asks_for_an_update_once_test_cases_are_approved(client, ais):
+    pid = make_project(client, "guided", approved=True)
+    assert client.post(api(pid, "test-plan")).status_code == 201  # v1, on estimates
+    client.post(api(pid, "test-plan/approval"))
+    client.post(api(pid, "scenarios"))
+    client.post(api(pid, "scenarios/approval"))
+    client.post(api(pid, "test-cases"))
+    plan = client.get(api(pid, "test-plan")).json()
+    assert plan["needs_review"] is False  # draft test cases: v1 is still right
+    client.post(api(pid, "test-cases/approval"))
+    plan = client.get(api(pid, "test-plan")).json()
+    assert plan["review_reasons"] == [
+        "Test cases were approved after this plan was made. Update the plan to use the real numbers."
+    ]
+    v2 = client.post(api(pid, "test-plan")).json()
+    assert v2["version"] == 2 and v2["needs_review"] is False
 
 
 def test_switching_the_mode_changes_what_happens_next(client, ais):

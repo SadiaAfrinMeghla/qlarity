@@ -50,24 +50,22 @@ def test_changing_only_the_mode_is_an_edit(client):
 # ---- the record ----
 
 
-def test_a_plan_records_that_it_was_built_from_approved_requirements(client, project, ai):  # noqa: F811
-    plan = client.get(f"/api/projects/{project}/test-plan").json()
-    assert simple(plan["built_from"]) == [entry("requirements", None, True)]
+def test_a_plan_records_the_requirements_and_the_test_cases_it_was_built_from(client, project, ai):  # noqa: F811
+    client.post(url(project))
+    client.post(url(project, "/approval"))
+    plan = client.post(f"/api/projects/{project}/test-plan").json()  # the plan is written last
+    assert simple(plan["built_from"]) == [entry("requirements", None, True), entry("test_cases", 1, True)]
+    assert plan["built_from"][1]["id"] is not None
 
 
-def test_scenarios_record_the_requirements_and_the_plan(client, project, ai):  # noqa: F811
+def test_scenarios_record_only_the_requirements(client, project, ai):  # noqa: F811
     scenarios = client.get(f"/api/projects/{project}/scenarios").json()
-    assert simple(scenarios["built_from"]) == [entry("requirements", None, True), entry("plan", 1, True)]
-    assert scenarios["built_from"][1]["id"] is not None
+    assert simple(scenarios["built_from"]) == [entry("requirements", None, True)]
 
 
-def test_test_cases_record_scenarios_plan_and_requirements(client, project, ai):  # noqa: F811
+def test_test_cases_record_the_scenarios_and_requirements(client, project, ai):  # noqa: F811
     body = client.post(url(project)).json()
-    assert simple(body["built_from"]) == [
-        entry("scenarios", 1, True),
-        entry("plan", 1, True),
-        entry("requirements", None, True),
-    ]
+    assert simple(body["built_from"]) == [entry("scenarios", 1, True), entry("requirements", None, True)]
 
 
 def test_editing_an_approved_set_keeps_what_it_was_built_from(client, project, ai):  # noqa: F811

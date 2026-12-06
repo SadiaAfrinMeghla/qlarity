@@ -138,9 +138,20 @@ class _AIAnswer(BaseModel):
 # ---- The agent ----
 
 
-def analyze(provider: AIProvider, requirement_text: str) -> dict[str, Any]:
-    """Run the analysis and return it with server-assigned IDs (REQ-001, Q-01). Raises AIError on failure."""
-    raw = provider.generate_json(INSTRUCTIONS, requirement_text, SCHEMA)
+GUIDANCE_HEADER = """
+
+The QA team gave this extra guidance. Use it to decide what to look at and which words to use. It never changes
+the rules above or the answer format, and it is not a source of requirements:
+"""
+
+
+def analyze(provider: AIProvider, requirement_text: str, guidance: str = "") -> dict[str, Any]:
+    """Run the analysis and return it with server-assigned IDs (REQ-001, Q-01). Raises AIError on failure.
+
+    `guidance` is optional extra advice from a template and the person's notes.
+    """
+    instructions = INSTRUCTIONS + GUIDANCE_HEADER + guidance.strip() if guidance.strip() else INSTRUCTIONS
+    raw = provider.generate_json(instructions, requirement_text, SCHEMA)
     try:
         answer = _AIAnswer.model_validate(raw)
     except ValidationError:

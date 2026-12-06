@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlmodel import Session
 
 from ..db.session import get_session
@@ -15,12 +15,15 @@ from ..schemas.clarifications import (
     RequirementUpdate,
 )
 from ..services import clarifications as service
+from ..services.features import FeatureNotFoundError
 from ..services.projects import ProjectNotFoundError
 
 router = APIRouter(prefix="/api/projects/{project_id}", tags=["Requirements and clarifications"])
 
 DbId = Annotated[int, Path(ge=1, le=2**63 - 1)]  # SQLite's largest id
 Code = Annotated[str, Path(max_length=20)]
+FeatureId = Annotated[int | None, Query(ge=1, le=2**63 - 1, description="Only this feature; empty: every feature")]
+NO_FEATURE = "That feature does not exist."
 NOT_FOUND = {404: {"description": "Project, requirement or question not found"}}
 BLOCKED = {409: {"description": "Not allowed right now; the message says why"}}
 
@@ -123,10 +126,13 @@ def approval_status(project_id: DbId, session: Session = Depends(get_session)):
     summary="Approve the requirements",
     responses={**NOT_FOUND, **BLOCKED},
 )
-def approve(project_id: DbId, session: Session = Depends(get_session)):
-    """Allowed only when an analysis exists and every clarification question is answered."""
+def approve(project_id: DbId, feature_id: FeatureId = None, session: Session = Depends(get_session)):
+    """Allowed only when there are requirements and every clarification question is answered. With `feature_id`,
+    only that feature's requirements and questions count, and only that feature is approved."""
     try:
-        return service.approve(session, project_id)
+        return service.approve(session, project_id, feature_id)
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_FEATURE)
     except ProjectNotFoundError as error:
         raise _not_found(error)
     except service.ApprovalError as error:
@@ -139,9 +145,11 @@ def approve(project_id: DbId, session: Session = Depends(get_session)):
     summary="Reopen approved requirements",
     responses={**NOT_FOUND, **BLOCKED},
 )
-def reopen_requirements(project_id: DbId, session: Session = Depends(get_session)):
+def reopen_requirements(project_id: DbId, feature_id: FeatureId = None, session: Session = Depends(get_session)):
     try:
-        return service.reopen_requirements(session, project_id)
+        return service.reopen_requirements(session, project_id, feature_id)
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=NO_FEATURE)
     except ProjectNotFoundError as error:
         raise _not_found(error)
     except service.ApprovalError as error:

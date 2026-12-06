@@ -6,6 +6,9 @@ from backend.app.agents.qa_plan import SECTIONS, TO_CONFIRM
 from backend.app.ai import base
 from backend.app.ai.fake import FakeProvider
 
+from .test_scenarios_api import SCENARIOS
+from .test_test_cases_api import CASES
+
 ANALYSIS = {
     "objective": "Let customers buy items.",
     "summary": "Cart and payment.",
@@ -37,12 +40,16 @@ def plan_ai(monkeypatch):
 
 @pytest.fixture
 def project(client, monkeypatch):
-    """A project with approved requirements: analysed, its question answered, then approved."""
-    monkeypatch.setattr("backend.app.api.analysis.get_provider", lambda **kwargs: FakeProvider(answer=ANALYSIS))
+    """Ready for the plan, which is written last: requirements, scenarios and test cases all approved."""
+    for module, answer in (("analysis", ANALYSIS), ("scenarios", SCENARIOS), ("test_cases", CASES)):
+        monkeypatch.setattr(f"backend.app.api.{module}.get_provider", lambda answer=answer, **kw: FakeProvider(answer))
     pid = client.post("/api/projects", json={"name": "Apex"}).json()["id"]
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "CHK-01 Add to cart"})
     client.put(f"/api/projects/{pid}/questions/Q-01/answer", json={"answer": "Visa and Mastercard"})
     client.post(f"/api/projects/{pid}/requirements/approval")
+    for output in ("scenarios", "test-cases"):
+        client.post(f"/api/projects/{pid}/{output}")
+        assert client.post(f"/api/projects/{pid}/{output}/approval").status_code == 200
     return pid
 
 
@@ -55,7 +62,7 @@ def test_generate_a_plan(client, project, plan_ai):
     assert response.status_code == 201
     body = response.json()
     assert (body["version"], body["status"], body["provider"], body["needs_review"]) == (1, "Draft", "fake", False)
-    assert [s["key"] for s in body["sections"]] == [key for key, _, _ in SECTIONS]
+    assert [s["key"] for s in body["sections"]] == [key for key, _, _ in SECTIONS] + ["design_status"]
     assert body["warnings"] == [] and body["notes"] == "2 QA engineers"
     content = plan_ai.calls[0]["content"]
     assert "REQ-002: Which cards? -> Visa and Mastercard" in content and "2 QA engineers" in content
@@ -125,13 +132,34 @@ def test_approve_and_not_twice(client, project, plan_ai):
     assert again.status_code == 409 and "already approved" in again.json()["detail"]
 
 
-def test_plan_needs_review_after_requirements_are_approved_again(client, project, plan_ai):
+def test_approving_the_requirements_again_without_changes_does_not_flag_the_plan(client, project, plan_ai):
     client.post(url(project))
     client.delete(f"/api/projects/{project}/requirements/approval")
     client.post(f"/api/projects/{project}/requirements/approval")
-    assert client.get(url(project)).json()["needs_review"] is True
+    body = client.get(url(project)).json()
+    assert (body["needs_review"], body["review_reasons"]) == (False, [])
+    assert client.post(url(project, "/approval")).status_code == 200
+
+
+def test_plan_needs_review_when_a_requirement_changes(client, project, plan_ai):
+    client.post(url(project))
+    client.patch(f"/api/projects/{project}/requirements/REQ-002", json={"description": "Visa only"})
+    client.post(f"/api/projects/{project}/requirements/approval")
+    body = client.get(url(project)).json()
+    assert body["needs_review"] is True
+    assert body["review_reasons"] == ["REQ-002 changed after the plan was made."]
     blocked = client.post(url(project, "/approval"))
     assert blocked.status_code == 409 and "Generate the plan again" in blocked.json()["detail"]
+
+
+def test_plan_needs_review_when_an_answer_changes_or_a_requirement_is_added(client, project, plan_ai):
+    client.post(url(project))
+    client.post(f"/api/projects/{project}/questions/Q-01/reopen")
+    client.put(f"/api/projects/{project}/questions/Q-01/answer", json={"answer": "Visa only"})
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Refunds"})
+    client.post(f"/api/projects/{project}/requirements/approval")
+    reasons = client.get(url(project)).json()["review_reasons"]
+    assert reasons == ["REQ-002 changed after the plan was made.", "REQ-003 was added after the plan was made."]
 
 
 def test_cannot_approve_while_requirements_are_reopened(client, project, plan_ai):

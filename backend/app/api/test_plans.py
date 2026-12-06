@@ -11,7 +11,7 @@ from ..db.session import get_session
 from ..models.test_plan import TestPlan
 from ..schemas.test_plan import PlanGenerateIn, PlanVersionRead, SectionIn, TestPlanRead
 from ..services import test_plans as service
-from ..services.projects import ProjectNotFoundError, get_project
+from ..services.projects import ProjectNotFoundError
 from .ai import ai_error
 from .blocked import AcceptWarnings, conflict
 
@@ -28,8 +28,8 @@ AI_ERRORS = {
 
 
 def _read(session: Session, plan: TestPlan) -> TestPlanRead:
-    project = get_project(session, plan.project_id)
-    return TestPlanRead(**plan.model_dump(), needs_review=service.needs_review(plan, project))
+    reasons = service.review_reasons(session, plan)
+    return TestPlanRead(**plan.model_dump(), needs_review=bool(reasons), review_reasons=reasons)
 
 
 def _not_found(error: Exception) -> HTTPException:

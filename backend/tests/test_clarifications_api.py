@@ -93,6 +93,8 @@ def test_unknown_question_and_project_are_404(client, project):
 
 def test_approval_is_blocked_until_every_question_is_answered(client, project):
     status = client.get(f"/api/projects/{project}/requirements/approval").json()
+    (feature,) = status.pop("features")  # one row per feature; see test_feature_approvals.py
+    assert (feature["name"], feature["open_questions"], feature["can_approve"]) == ("General", 2, False)
     assert status == {
         "approved": False,
         "approved_at": None,

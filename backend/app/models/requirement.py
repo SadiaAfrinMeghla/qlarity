@@ -31,6 +31,9 @@ class Requirement(SQLModel, table=True):
     origin: RequirementOrigin = RequirementOrigin.AI
     # The feature it belongs to. Always set by the app; the database empties it only if the feature row goes.
     feature_id: int | None = Field(default=None, foreign_key="features.id", ondelete="SET NULL", index=True)
+    # A reference outside Qlarity, such as a Jira key (SHOP-123). Typed by a person, never made up by the AI. It is
+    # not part of what the requirement says, so changing it never resets approval or puts outputs in review.
+    external_ref: str = Field(default="", max_length=100, sa_column_kwargs={"server_default": ""})
     created_at: datetime = Field(default_factory=utc_now)
 
 

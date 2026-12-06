@@ -38,15 +38,13 @@ def ai(monkeypatch):
 
 @pytest.fixture
 def project(client, monkeypatch):
-    """Requirements, QA plan and scenarios all approved: ready for test cases."""
+    """Requirements and scenarios approved: ready for test cases. The QA plan comes after the test cases."""
     for module, answer in (("analysis", ANALYSIS), ("test_plans", PLAN), ("scenarios", SCENARIOS)):
         monkeypatch.setattr(f"backend.app.api.{module}.get_provider", lambda answer=answer, **kw: FakeProvider(answer))
     pid = client.post("/api/projects", json={"name": "Apex"}).json()["id"]
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "CHK-01 Add to cart"})
     client.put(f"/api/projects/{pid}/questions/Q-01/answer", json={"answer": "Visa and Mastercard"})
     client.post(f"/api/projects/{pid}/requirements/approval")
-    client.post(f"/api/projects/{pid}/test-plan")
-    client.post(f"/api/projects/{pid}/test-plan/approval")
     client.post(f"/api/projects/{pid}/scenarios")
     assert client.post(f"/api/projects/{pid}/scenarios/approval").status_code == 200
     return pid
@@ -86,13 +84,12 @@ def test_generate_test_cases(client, project, ai):
     assert body["results"]["Not tested"] == 3 and body["results"]["Passed"] == 0
 
 
-def test_the_ai_gets_the_scenarios_answers_and_plan(client, project, ai):
+def test_the_ai_gets_the_scenarios_and_answers_but_no_plan(client, project, ai):
     client.post(url(project))
     content = ai.calls[0]["content"]
     assert "- TS-002 [Pay, Positive, High; covers REQ-002] Verify Visa is accepted" in content
     assert "- REQ-002: Which cards? -> Visa and Mastercard" in content
-    assert "## Test Environment\nTest Environment text." in content
-    assert "## Scope of Testing" not in content  # only the sections the agent needs
+    assert "QA plan" not in content  # the plan is written after the test cases
 
 
 def test_generate_needs_approved_scenarios(client, project, ai):
@@ -104,8 +101,8 @@ def test_generate_needs_approved_scenarios(client, project, ai):
 
 
 def test_generate_needs_up_to_date_scenarios(client, project, ai):
-    client.post(f"/api/projects/{project}/test-plan")  # a new plan: the approved scenarios now need review
-    client.post(f"/api/projects/{project}/test-plan/approval")
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Refunds"})  # scenarios now need review
+    client.post(f"/api/projects/{project}/requirements/approval")
     response = client.post(url(project))
     assert response.status_code == 409
     assert "need review" in response.json()["detail"]
@@ -228,8 +225,7 @@ def test_changed_scenario_needs_review(client, project, ai):
     rename_scenario(client, project, "TS-002", "Verify Visa and Mastercard are accepted")
     body = client.get(url(project)).json()
     assert body["needs_review"] is True
-    assert body["review_reasons"] == [
-        "The test scenarios changed after these test cases were made.",
+    assert body["review_reasons"] == [  # only the exact change: the scenarios are compared one by one
         'TC-002 tests TS-002, which changed: title "Verify Visa is accepted" is now '
         '"Verify Visa and Mastercard are accepted".',
     ]

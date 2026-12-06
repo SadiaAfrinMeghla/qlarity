@@ -34,6 +34,7 @@ window.api = (() => {
   }
 
   const accept = (yes) => (yes ? "?accept_warnings=true" : ""); // go ahead despite warnings (flexible mode)
+  const feature = (yes, id) => (id ? `${yes ? "&" : "?"}feature_id=${id}` : ""); // make scenarios or test cases for one feature only
 
   return {
     listProjects: () => request("GET", "/projects"),
@@ -56,7 +57,11 @@ window.api = (() => {
     reorderFeatures: (projectId, ids) => request("PUT", `/projects/${projectId}/features/order`, { ids }),
     setFileFeatures: (projectId, fileId, featureIds) => request("PUT", `/projects/${projectId}/files/${fileId}/features`, { feature_ids: featureIds }),
     fileText: (projectId, fileId) => request("GET", `/projects/${projectId}/files/${fileId}/text`),
-    runAnalysis: (projectId, pastedText) => request("POST", `/projects/${projectId}/analysis`, { pasted_text: pastedText || "" }),
+    runAnalysis: (projectId, pastedText, featureIds, templateId, notes) => request("POST", `/projects/${projectId}/analysis`, { pasted_text: pastedText || "", feature_ids: featureIds || [], template_id: templateId || null, notes: notes || "" }),
+    listTemplates: () => request("GET", "/templates?kind=analysis"),
+    createTemplate: (data) => request("POST", "/templates", { kind: "analysis", ...data }),
+    updateTemplate: (id, data) => request("PATCH", `/templates/${id}`, data),
+    deleteTemplate: (id) => request("DELETE", `/templates/${id}`),
     latestAnalysis: (projectId) => request("GET", `/projects/${projectId}/analysis`),
     listRequirements: (projectId) => request("GET", `/projects/${projectId}/requirements`),
     addRequirement: (projectId, data) => request("POST", `/projects/${projectId}/requirements`, data),
@@ -75,7 +80,7 @@ window.api = (() => {
     approvePlan: (projectId, ok) => request("POST", `/projects/${projectId}/test-plan/approval${accept(ok)}`),
     scenarioVersions: (projectId) => request("GET", `/projects/${projectId}/scenarios/versions`),
     getScenarios: (projectId) => request("GET", `/projects/${projectId}/scenarios`),
-    generateScenarios: (projectId, ok) => request("POST", `/projects/${projectId}/scenarios${accept(ok)}`),
+    generateScenarios: (projectId, ok, featureId) => request("POST", `/projects/${projectId}/scenarios${accept(ok)}${feature(ok, featureId)}`),
     addScenario: (projectId, data) => request("POST", `/projects/${projectId}/scenarios/items`, data),
     updateScenario: (projectId, code, data) => request("PATCH", `/projects/${projectId}/scenarios/items/${code}`, data),
     deleteScenario: (projectId, code) => request("DELETE", `/projects/${projectId}/scenarios/items/${code}`),
@@ -83,7 +88,7 @@ window.api = (() => {
     approveScenarios: (projectId, ok) => request("POST", `/projects/${projectId}/scenarios/approval${accept(ok)}`),
     testCaseVersions: (projectId) => request("GET", `/projects/${projectId}/test-cases/versions`),
     getTestCases: (projectId) => request("GET", `/projects/${projectId}/test-cases`),
-    generateTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases${accept(ok)}`),
+    generateTestCases: (projectId, ok, featureId) => request("POST", `/projects/${projectId}/test-cases${accept(ok)}${feature(ok, featureId)}`),
     addTestCase: (projectId, data) => request("POST", `/projects/${projectId}/test-cases/items`, data),
     updateTestCase: (projectId, code, data) => request("PATCH", `/projects/${projectId}/test-cases/items/${code}`, data),
     deleteTestCase: (projectId, code) => request("DELETE", `/projects/${projectId}/test-cases/items/${code}`),
@@ -91,6 +96,26 @@ window.api = (() => {
     reviewTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases/review${accept(ok)}`),
     approveTestCases: (projectId, ok) => request("POST", `/projects/${projectId}/test-cases/approval${accept(ok)}`),
     questionsExcelUrl: (projectId) => `${BASE}/projects/${projectId}/questions/export.xlsx`,
+    testCasesExcelUrl: (projectId) => `${BASE}/projects/${projectId}/test-cases/export.xlsx`, // laid out in the project's format
+    listFormats: () => request("GET", "/test-case-formats"),
+    runTool: (tool, files, pastedText, name, formatId) => {
+      const form = new FormData(); // one tool on its own: requirements in, its result out, no approvals
+      (files || []).forEach((f) => form.append("files", f));
+      form.append("pasted_text", pastedText || "");
+      form.append("name", name || "");
+      if (formatId) form.append("test_case_format_id", formatId);
+      return request("POST", `/tools/${tool}/runs`, form);
+    },
+    moveRun: (projectId, name) => request("POST", `/tools/runs/${projectId}/move`, { name }),
+    previewFormat: (file, sheet) => {
+      const form = new FormData();
+      form.append("file", file);
+      if (sheet) form.append("sheet", sheet); // which sheet to read; default: the first
+      return request("POST", "/test-case-formats/preview", form); // reads the sheet only: nothing is saved, no AI
+    },
+    createFormat: (data) => request("POST", "/test-case-formats", data),
+    updateFormat: (id, data) => request("PATCH", `/test-case-formats/${id}`, data),
+    deleteFormat: (id) => request("DELETE", `/test-case-formats/${id}`),
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);
       if (!response || !response.ok) throw new Error("Could not prepare the email. Is the server running?");

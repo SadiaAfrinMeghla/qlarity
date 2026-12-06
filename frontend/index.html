@@ -8,6 +8,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/css/styles.css">
+<!-- The new look. For everyone: the sidebar and the Projects page (theme-live.css, made from theme-new.css).
+     Full new theme in preview: open the app with ?theme=new; ?theme=old goes back to the live look (remembered) -->
+<script>
+(function(){var q=new URLSearchParams(location.search).get('theme');try{if(q==='new')localStorage.setItem('qlarity-theme','new');if(q==='old')localStorage.removeItem('qlarity-theme')}catch(e){}
+var on=q==='new'||(q!=='old'&&(function(){try{return localStorage.getItem('qlarity-theme')==='new'}catch(e){return false}})());
+var fonts='<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">';
+var fi=document.querySelector('link[rel=icon]');if(fi)fi.href='assets/img/logo-q.png';
+document.documentElement.classList.add(on?'theme-new':'theme-live');
+document.write(fonts+'<link rel="stylesheet" href="assets/css/'+(on?'theme-new':'theme-live')+'.css">')})();
+</script>
 </head>
 <body>
 <div id="app"><p style="padding:40px;font-family:Inter,sans-serif;color:#64748B">Loading Qlarity…</p></div>

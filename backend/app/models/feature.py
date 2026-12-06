@@ -22,6 +22,9 @@ class Feature(SQLModel, table=True):
     project_id: int = Field(foreign_key="projects.id", ondelete="CASCADE", index=True)
     name: str = Field(max_length=80)
     position: int = 0  # display order within the project, smallest first
+    # When a person approved this feature's requirements; cleared when any of them (or their answers) change.
+    # The project counts as approved when every feature that has requirements is approved.
+    requirements_approved_at: datetime | None = None
     created_at: datetime = Field(default_factory=utc_now)
 
 

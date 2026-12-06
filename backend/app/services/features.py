@@ -153,9 +153,13 @@ def delete_feature(session: Session, project_id: int, feature_id: int) -> Featur
     if not remaining:
         raise LastFeatureError(feature_id)
     target = remaining[0]
-    for req in session.exec(select(Requirement).where(Requirement.feature_id == feature.id)).all():
+    moved = session.exec(select(Requirement).where(Requirement.feature_id == feature.id)).all()
+    for req in moved:
         req.feature_id = target.id
         session.add(req)
+    if moved and feature.requirements_approved_at is None:  # unapproved requirements join the target feature
+        target.requirements_approved_at = None
+        session.add(target)
     file_ids = session.exec(select(FileFeature.file_id).where(FileFeature.feature_id == feature.id)).all()
     already = set(files_linked_to(session, file_ids, target.id))
     for file_id in file_ids:  # a file never ends up with no feature

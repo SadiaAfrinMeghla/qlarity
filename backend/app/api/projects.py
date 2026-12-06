@@ -63,6 +63,8 @@ def update_project(project_id: ProjectId, data: ProjectUpdate, session: Session 
         return service.update_project(session, project_id, data)
     except service.ProjectNotFoundError:
         raise _not_found(project_id)
+    except service.FormatNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That test case format does not exist.")
     except service.ProjectNameTakenError:
         raise _name_taken(data.name or "")
 

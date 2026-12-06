@@ -36,7 +36,8 @@ class TestPlanRead(BaseModel):
     model: str
     created_at: datetime
     approved_at: datetime | None
-    needs_review: bool  # the requirements were approved again after this plan was made
+    needs_review: bool  # a requirement changed, was removed or was added after this plan was made
+    review_reasons: list[str]  # plain sentences naming them
     built_from: list[BuiltFromRead]
 
 

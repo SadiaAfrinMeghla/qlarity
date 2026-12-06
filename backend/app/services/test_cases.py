@@ -5,6 +5,8 @@ changed, and an edit saves a new draft. A tester's result is not part of the des
 current set in place, whatever its status, and copied into any new version.
 """
 
+import hashlib
+import json
 from typing import Any
 
 from sqlmodel import Session, func, select
@@ -16,11 +18,13 @@ from ..models.requirement import Question, QuestionStatus, Requirement
 from ..models.scenario import Priority, ScenarioSet
 from ..models.test_case import Automation, ExecutionStatus, TestCase, TestCaseSet
 from ..models.test_plan import PlanStatus, TestPlan
-from . import built_from, workflow
+from . import built_from, features, workflow
 from . import scenarios as scenario_service
+from . import test_case_formats as formats
 from .projects import get_project
 
 DESIGN_FIELDS = ("title", "preconditions", "test_data", "steps", "expected_result", "priority", "automation")
+MAX_FIELDS = 30  # extra column values per case (the format's own columns, e.g. "Module / Pages")
 RESULT_FIELDS = ("actual_result", "execution_status", "bug_ticket", "comment", "executed_at")
 
 
@@ -33,6 +37,7 @@ class TestCaseNotFoundError(Exception):
 
 
 NO_SCENARIOS = "There are no test scenarios yet. Generate the test scenarios first."
+NO_FEATURE_SCENARIOS = "This feature has no test scenarios yet. Generate its scenarios first."
 
 
 class TestCaseBlockedError(workflow.BlockedError):
@@ -69,6 +74,7 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
     """The set with its cases, each scenario link checked against today's scenarios, and why it needs review."""
     current_set = _latest_scenario_set(session, case_set.project_id)
     current = _scenario_snapshots(session, current_set)
+    feature_of = _case_features(session, case_set.project_id, current)
     cases = []
     for case in _cases(session, case_set.id):
         now = current.get(case.scenario_code)
@@ -77,19 +83,26 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
         link = {"code": case.scenario_code, **snapshot, "state": state,
                 "current_title": now["title"] if now else "",
                 "current_requirement_codes": now["requirement_codes"] if now else []}  # fmt: skip
-        cases.append({**case.model_dump(exclude={"id", "set_id", "scenario_code", "scenario_title"}), "scenario": link})
+        cases.append({**case.model_dump(exclude={"id", "set_id", "scenario_code", "scenario_title"}), "scenario": link,
+                      "feature_id": feature_of(case)})  # fmt: skip
+    fmt = formats.for_project(session, get_project(session, case_set.project_id))
+    for case, shown in zip(cases, formats.display_ids(fmt, cases), strict=True):
+        case["display_id"] = shown  # the ID in the team's format, e.g. TC-001 again in each feature's sheet
 
     covered = {case["scenario"]["code"] for case in cases}
-    reasons = _review_reasons(case_set, current_set, cases)
+    scenarios = _current_scenarios(session, current_set)
+    tagged = _review_reasons(session, case_set, current_set, cases, scenarios)
     counts = {status.value: 0 for status in ExecutionStatus}
     for case in cases:
         counts[case["execution_status"].value] += 1
     return {
         **case_set.model_dump(),
-        "needs_review": bool(reasons),
-        "review_reasons": reasons,
+        "needs_review": bool(tagged),
+        "review_reasons": [reason for _, reason in tagged],
         "uncovered": [code for code in current if code not in covered],
         "results": counts,
+        "features": _feature_rows(session, case_set, cases, scenarios, tagged),
+        "format": {**fmt, "status_map": formats.status_map(fmt)},
         "test_cases": cases,
     }
 
@@ -97,19 +110,33 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
 # ---- generating ----
 
 
-def check_ready(session: Session, project_id: int, accept_warnings: bool = False) -> ScenarioSet:
+def check_ready(
+    session: Session, project_id: int, accept_warnings: bool = False, feature_id: int | None = None
+) -> ScenarioSet:
     """The scenarios to build on, or the reason there are none. Cheap: call it before loading the AI."""
-    return _scenarios_to_build_on(session, get_project(session, project_id), accept_warnings)
+    if feature_id is not None:
+        features.check_feature_ids(session, project_id, [feature_id])  # raises FeatureNotFoundError
+    return _scenarios_to_build_on(session, get_project(session, project_id), accept_warnings, feature_id)
 
 
-def generate(session: Session, project_id: int, provider: AIProvider, accept_warnings: bool = False) -> TestCaseSet:
+def generate(
+    session: Session,
+    project_id: int,
+    provider: AIProvider,
+    accept_warnings: bool = False,
+    feature_id: int | None = None,
+) -> TestCaseSet:
     """Draft a new set from the scenarios. Nothing is saved if any AI request fails.
 
     Unapproved or out-of-date scenarios are a warning (a block in guided mode); no scenarios at all is a block.
+    With `feature_id`, only that feature's scenarios go to the AI: its old test cases are replaced, every other
+    feature's test cases are copied unchanged with their results, and the new cases get codes after the highest
+    the project has used, so no code is ever reused.
     """
     project = get_project(session, project_id)
-    scenario_set = check_ready(session, project_id, accept_warnings)
+    scenario_set = check_ready(session, project_id, accept_warnings, feature_id)
     details = scenario_service.describe(session, scenario_set)
+    chosen = [s for s in details["scenarios"] if feature_id is None or s["feature_id"] == feature_id]
     plan = session.get(TestPlan, scenario_set.plan_id) if scenario_set.plan_id else None
     data = agent.TestCaseInput(
         project_name=project.name,
@@ -120,7 +147,7 @@ def generate(session: Session, project_id: int, provider: AIProvider, accept_war
                 "priority": s["priority"].value,
                 "requirement_codes": [link["code"] for link in s["requirements"]],
             }
-            for s in details["scenarios"]
+            for s in chosen
         ],  # fmt: skip
         requirements=[
             {"code": r.code, "title": r.title, "description": r.description} for r in _requirements(session, project_id)
@@ -130,9 +157,15 @@ def generate(session: Session, project_id: int, provider: AIProvider, accept_war
             for q in _answered(session, project_id)
         ],
         plan_sections=[s for s in plan.sections if s["key"] in agent.PLAN_SECTIONS_USED] if plan else [],
+        format=_own_format(session, project),
     )
     result = agent.generate(provider, data)  # slow: one AI request per batch of scenarios
 
+    previous = _latest_or_none(session, project_id) if feature_id is not None else None
+    first = _highest_code(session, project_id) if feature_id is not None else 0
+    now = _prints(chosen)
+    if previous is not None:  # the other features keep their own baseline, so their changes still show
+        now = {**{c: v for c, v in _saved_prints(session, previous).items() if v[0] != feature_id}, **now}
     case_set = TestCaseSet(
         project_id=project_id,
         version=_next_version(session, project_id),
@@ -141,13 +174,22 @@ def generate(session: Session, project_id: int, provider: AIProvider, accept_war
         model=getattr(provider, "model", ""),
         scenario_set_id=scenario_set.id,
         built_from=built_from_inputs(session, project, scenario_set),
+        scenario_prints=now,
+        approved_features=[f for f in previous.approved_features if f != feature_id] if previous else [],
     )
     session.add(case_set)
     session.flush()  # gives the set its id, inside the same transaction
-    for item in result["test_cases"]:
-        session.add(TestCase(set_id=case_set.id, **_design(item), code=item["code"],
+    if previous is not None:  # the other features' test cases, exactly as they were, results included
+        feature_of = _case_features(session, project_id, _scenario_snapshots(session, scenario_set))
+        for case in _cases(session, previous.id):
+            if feature_of(case) != feature_id:
+                session.add(TestCase(**case.model_dump(exclude={"id", "set_id"}), set_id=case_set.id))
+    for number, item in enumerate(result["test_cases"], start=first + 1):
+        code = f"TC-{number:03d}" if feature_id is not None else item["code"]
+        session.add(TestCase(set_id=case_set.id, **_design(item), code=code,
                              scenario_code=item["scenario_code"], scenario_title=item["scenario_title"],
                              requirement_codes=item["requirement_codes"]))  # fmt: skip
+    _sync_status(session, case_set)
     session.commit()
     session.refresh(case_set)
     return case_set
@@ -158,7 +200,7 @@ def generate(session: Session, project_id: int, provider: AIProvider, accept_war
 
 def add_case(session: Session, project_id: int, fields: dict[str, Any]) -> TestCaseSet:
     snapshot = _known_scenario(session, project_id, fields["scenario_code"])
-    case_set = _editable_set(session, project_id)
+    case_set = _editable_set(session, project_id, {_scenario_feature(session, project_id, snapshot["scenario_code"])})
     taken = [c.code for c in _cases(session, case_set.id)]
     code = f"TC-{max((int(c.split('-')[1]) for c in taken), default=0) + 1:03d}"
     session.add(TestCase(set_id=case_set.id, code=code, **snapshot, **_design(fields)))
@@ -169,12 +211,17 @@ def add_case(session: Session, project_id: int, fields: dict[str, Any]) -> TestC
 def update_case(session: Session, project_id: int, code: str, changes: dict[str, Any]) -> TestCaseSet:
     """Change a case's design. Saving its scenario_code refreshes the snapshot, which is how a link is reviewed."""
     snapshot = _known_scenario(session, project_id, changes["scenario_code"]) if "scenario_code" in changes else None
-    _find_case(session, latest_set(session, project_id), code)  # 404 before anything is copied
-    case_set = _editable_set(session, project_id)
+    old = _find_case(session, latest_set(session, project_id), code)  # 404 before anything is copied
+    touched = {_scenario_feature(session, project_id, old.scenario_code, old.requirement_codes)}
+    if snapshot is not None:
+        touched.add(_scenario_feature(session, project_id, snapshot["scenario_code"]))
+    case_set = _editable_set(session, project_id, touched)
     case = _find_case(session, case_set, code)
     for field in DESIGN_FIELDS:
         if field in changes:
             setattr(case, field, changes[field])
+    if changes.get("fields") is not None:  # only the columns sent change; an empty value removes one
+        case.fields = clean_fields({**case.fields, **changes["fields"]})
     for field, value in (snapshot or {}).items():
         setattr(case, field, value)
     session.add(case)
@@ -183,8 +230,9 @@ def update_case(session: Session, project_id: int, code: str, changes: dict[str,
 
 
 def delete_case(session: Session, project_id: int, code: str) -> TestCaseSet:
-    _find_case(session, latest_set(session, project_id), code)
-    case_set = _editable_set(session, project_id)
+    old = _find_case(session, latest_set(session, project_id), code)
+    touched = {_scenario_feature(session, project_id, old.scenario_code, old.requirement_codes)}
+    case_set = _editable_set(session, project_id, touched)
     session.delete(_find_case(session, case_set, code))
     session.commit()
     return case_set
@@ -202,6 +250,8 @@ def record_result(session: Session, project_id: int, code: str, result: dict[str
     case.bug_ticket = result.get("bug_ticket", "")
     case.comment = result.get("comment", "")
     case.executed_at = None if case.execution_status == ExecutionStatus.NOT_TESTED else utc_now()
+    if result.get("fields"):  # the tester's own extra columns, e.g. "Tested By"
+        case.fields = clean_fields({**case.fields, **result["fields"]})
     session.add(case)
     session.commit()
     return case_set
@@ -210,23 +260,37 @@ def record_result(session: Session, project_id: int, code: str, result: dict[str
 # ---- review and approval ----
 
 
-def mark_reviewed(session: Session, project_id: int, accept_warnings: bool = False) -> TestCaseSet:
-    """A person confirms the cases still hold after the scenarios changed.
+def mark_reviewed(
+    session: Session, project_id: int, accept_warnings: bool = False, feature_id: int | None = None
+) -> TestCaseSet:
+    """A person confirms the cases (all, or one feature's) still hold after the scenarios changed.
 
-    Allowed only when every link matches today's scenarios (re-save a changed link to review it). The set then moves
-    onto the current approved scenarios. An approved set is kept; the result is a new draft.
+    Allowed only when every link matches today's scenarios (re-save a changed link to review it). The cases then
+    move onto the current scenarios. An approved version is kept; the result is a new draft.
     """
     project = get_project(session, project_id)
-    scenario_set = _scenarios_to_build_on(session, project, accept_warnings)
+    if feature_id is not None:
+        features.check_feature_ids(session, project_id, [feature_id])
+    scenario_set = _scenarios_to_build_on(session, project, accept_warnings, feature_id)
     details = describe(session, latest_set(session, project_id))
-    if not details["needs_review"]:
+    row = _row(details, feature_id)
+    if not row["needs_review"]:
         raise TestCaseBlockedError("Nothing to review: these test cases already match the current scenarios.")
-    unresolved = sorted({c["scenario"]["code"] for c in details["test_cases"] if c["scenario"]["state"] != "ok"})
+    mine = [c for c in details["test_cases"] if feature_id in (None, c["feature_id"])]
+    unresolved = sorted({c["scenario"]["code"] for c in mine if c["scenario"]["state"] != "ok"})
     if unresolved:
         raise TestCaseBlockedError(
             f"Review the links to {', '.join(unresolved)} first: edit each test case that tests them and save it."
         )
-    case_set = _editable_set(session, project_id)
+    touched = {f["feature_id"] for f in details["features"]} if feature_id is None else {feature_id}
+    scenarios = _current_scenarios(session, scenario_set)
+    case_set = _editable_set(session, project_id, touched)
+    saved = _saved_prints(session, case_set)
+    case_set.scenario_prints = (
+        _prints(scenarios) if feature_id is None
+        else {**{c: v for c, v in saved.items() if v[0] != feature_id},
+              **_prints([s for s in scenarios if s["feature_id"] == feature_id])}
+    )  # fmt: skip
     case_set.scenario_set_id = scenario_set.id
     case_set.built_from = built_from_inputs(session, project, scenario_set)
     session.add(case_set)
@@ -235,20 +299,31 @@ def mark_reviewed(session: Session, project_id: int, accept_warnings: bool = Fal
     return case_set
 
 
-def approve(session: Session, project_id: int, accept_warnings: bool = False) -> TestCaseSet:
+def approve(
+    session: Session, project_id: int, accept_warnings: bool = False, feature_id: int | None = None
+) -> TestCaseSet:
+    """Approve every feature's test cases, or only one feature's (`feature_id`)."""
     project = get_project(session, project_id)
+    if feature_id is not None:
+        features.check_feature_ids(session, project_id, [feature_id])
     case_set = latest_set(session, project_id)
-    if case_set.status == PlanStatus.APPROVED:
-        raise TestCaseBlockedError(f"Test cases v{case_set.version} are already approved.")
-    _scenarios_to_build_on(session, project, accept_warnings)
     details = describe(session, case_set)
-    if details["needs_review"]:
-        raise TestCaseBlockedError("These test cases need review: " + " ".join(details["review_reasons"]))
-    if not details["test_cases"]:
-        raise TestCaseBlockedError("There are no test cases to approve.")
-    case_set.status = PlanStatus.APPROVED
-    case_set.approved_at = utc_now()
-    session.add(case_set)
+    row = _row(details, feature_id)
+    if row["status"] == PlanStatus.APPROVED.value:
+        raise TestCaseBlockedError(
+            f"Test cases v{case_set.version} are already approved."
+            if feature_id is None
+            else "This feature's test cases are already approved."
+        )
+    _scenarios_to_build_on(session, project, accept_warnings, feature_id)
+    if row["needs_review"]:
+        raise TestCaseBlockedError("These test cases need review: " + " ".join(row["review_reasons"]))
+    if not row["test_cases"]:
+        which = "There are no test cases" if feature_id is None else "This feature has no test cases"
+        raise TestCaseBlockedError(f"{which} to approve.")
+    chosen = {f["feature_id"] for f in details["features"] if f["test_cases"]} if feature_id is None else {feature_id}
+    case_set.approved_features = sorted(set(case_set.approved_features) | chosen)
+    _sync_status(session, case_set)
     session.commit()
     session.refresh(case_set)
     return case_set
@@ -257,25 +332,67 @@ def approve(session: Session, project_id: int, accept_warnings: bool = False) ->
 # ---- helpers ----
 
 
-def check_inputs(session: Session, project: Project) -> tuple[str | None, list[str], ScenarioSet | None]:
+def _case_features(session: Session, project_id: int, scenarios: dict[str, dict[str, Any]]):
+    """A function giving a case's feature: its scenario's feature (the scenario's first requirement's feature).
+
+    If the scenario is gone, the case's own first requirement code decides.
+    """
+    feature_of = {r.code: r.feature_id for r in _requirements(session, project_id)}
+
+    def feature(case: TestCase) -> int | None:
+        codes = scenarios[case.scenario_code]["requirement_codes"] if case.scenario_code in scenarios else []
+        codes = codes or case.requirement_codes
+        return feature_of.get(codes[0]) if codes else None
+
+    return feature
+
+
+def _latest_or_none(session: Session, project_id: int) -> TestCaseSet | None:
+    try:
+        return latest_set(session, project_id)
+    except TestCaseSetNotFoundError:
+        return None
+
+
+def _highest_code(session: Session, project_id: int) -> int:
+    """The highest TC number the project has ever used, in any version."""
+    query = select(TestCase.code).join(TestCaseSet, TestCase.set_id == TestCaseSet.id)
+    codes = session.exec(query.where(TestCaseSet.project_id == project_id)).all()
+    return max((int(c.split("-")[1]) for c in codes if c.split("-")[-1].isdigit()), default=0)
+
+
+def check_inputs(
+    session: Session, project: Project, feature_id: int | None = None
+) -> tuple[str | None, list[str], ScenarioSet | None]:
     """(a reason test cases can never be made now, or None; warnings a person may accept; the scenarios to use).
 
-    Scenarios that are not approved, or that need review, are warnings. Having no scenarios is a block.
+    Scenarios that are not approved, or that need review, are warnings. Having no scenarios is a block. With
+    `feature_id`, only that feature's scenarios count.
     """
     scenario_set = _latest_scenario_set(session, project.id)
     if scenario_set is None:
         return NO_SCENARIOS, [], None
+    details = scenario_service.describe(session, scenario_set)
+    if feature_id is None:
+        status, review = details["status"].value, details["needs_review"]
+    else:
+        row = next((f for f in details["features"] if f["feature_id"] == feature_id and f["scenarios"]), None)
+        if row is None:
+            return NO_FEATURE_SCENARIOS, [], None
+        status, review = row["status"], row["needs_review"]
     warnings = []
-    if scenario_set.status != PlanStatus.APPROVED:
+    if status != PlanStatus.APPROVED.value:
         warnings.append("Approve the test scenarios first. Test cases are built on the approved scenarios.")
-    elif scenario_service.describe(session, scenario_set)["needs_review"]:
-        warnings.append("The test scenarios need review because the plan or requirements changed. Update them first.")
+    elif review:
+        warnings.append("The test scenarios need review because the requirements changed. Update them first.")
     return None, warnings, scenario_set
 
 
-def _scenarios_to_build_on(session: Session, project: Project, accept_warnings: bool) -> ScenarioSet:
+def _scenarios_to_build_on(
+    session: Session, project: Project, accept_warnings: bool, feature_id: int | None = None
+) -> ScenarioSet:
     """The newest scenario set, after checking it is ready. Warnings are accepted in flexible mode, locks in guided."""
-    blocked, warnings, scenario_set = check_inputs(session, project)
+    blocked, warnings, scenario_set = check_inputs(session, project, feature_id)
     if blocked:
         raise TestCaseBlockedError(blocked)
     workflow.enforce(project, warnings, accept_warnings, TestCaseBlockedError)
@@ -283,24 +400,123 @@ def _scenarios_to_build_on(session: Session, project: Project, accept_warnings: 
 
 
 def built_from_inputs(session: Session, project: Project, scenario_set: ScenarioSet) -> list[dict[str, Any]]:
-    """The inputs the cases are made from: the scenarios, the plan they were built on, and the requirements."""
+    """The inputs the cases are made from: the scenarios and the requirements (and an old set's plan, if any)."""
     plan = session.get(TestPlan, scenario_set.plan_id) if scenario_set.plan_id else None
     return built_from.record(
         built_from.scenarios(scenario_set), built_from.plan(plan), built_from.requirements(project)
     )
 
 
-def _review_reasons(case_set: TestCaseSet, current_set: ScenarioSet | None, cases: list) -> list[str]:
-    reasons = []
-    if current_set is None or current_set.id != case_set.scenario_set_id:
-        reasons.append("The test scenarios changed after these test cases were made.")
+def _review_reasons(
+    session: Session, case_set: TestCaseSet, current_set: ScenarioSet | None, cases: list, scenarios: list
+) -> list[tuple[int | None, str]]:
+    """(feature id, sentence) for each reason the cases need review, so each feature sees only its own.
+
+    Each feature's cases are compared with that feature's scenarios as they were when its cases were made.
+    """
+    reasons: list[tuple[int | None, str]] = []
+    linked = set()
     for case in cases:
         link = case["scenario"]
         if link["state"] == "missing":
-            reasons.append(f"{case['code']} tests {link['code']}, which no longer exists.")
+            reasons.append((case["feature_id"], f"{case['code']} tests {link['code']}, which no longer exists."))
+            linked.add(link["code"])
         elif link["state"] == "changed":
-            reasons.append(f"{case['code']} tests {link['code']}, which changed: {_what_changed(link)}.")
+            reasons.append((case["feature_id"],
+                            f"{case['code']} tests {link['code']}, which changed: {_what_changed(link)}."))  # fmt: skip
+            linked.add(link["code"])
+    saved = _saved_prints(session, case_set)
+    if not saved:  # an old set with no record of its scenarios
+        if current_set is None or current_set.id != case_set.scenario_set_id:
+            reasons.insert(0, (None, "The test scenarios changed after these test cases were made."))
+        return reasons
+    now = _prints(scenarios)
+    subject = "these test cases were made"
+    for code, (feature_id, fingerprint) in now.items():
+        if code not in saved:
+            reasons.append((feature_id, f"{code} was added after {subject}."))
+        elif saved[code][1] != fingerprint and code not in linked:
+            reasons.append((feature_id, f"{code} changed after {subject}."))
+    for code, (feature_id, _) in saved.items():
+        if code not in now and code not in linked:
+            reasons.append((feature_id, f"{code} was removed after {subject}."))
     return reasons
+
+
+def _feature_rows(
+    session: Session, case_set: TestCaseSet, cases: list, scenarios: list, tagged: list[tuple[int | None, str]]
+) -> list[dict[str, Any]]:
+    """One row per feature that has scenarios or test cases: how many cases, its own status and review reasons."""
+    with_scenarios = {s["feature_id"] for s in scenarios}
+    rows = []
+    for feature in features.list_features(session, case_set.project_id):
+        count = sum(1 for c in cases if c["feature_id"] == feature.id)
+        if not count and feature.id not in with_scenarios:
+            continue
+        reasons = [reason for fid, reason in tagged if fid in (feature.id, None)]
+        status = (
+            PlanStatus.APPROVED.value if feature.id in case_set.approved_features and count
+            else PlanStatus.DRAFT.value if count else "Not started"
+        )  # fmt: skip
+        reasons = reasons if count else []  # a feature with no cases yet has nothing to review
+        rows.append({"feature_id": feature.id, "name": feature.name, "test_cases": count, "status": status,
+                     "needs_review": bool(reasons), "review_reasons": reasons})  # fmt: skip
+    return rows
+
+
+def _row(details: dict[str, Any], feature_id: int | None) -> dict[str, Any]:
+    """The whole set as one row (feature_id None), or one feature's row."""
+    if feature_id is None:
+        return {"status": details["status"].value, "needs_review": details["needs_review"],
+                "review_reasons": details["review_reasons"], "test_cases": len(details["test_cases"])}  # fmt: skip
+    found = [row for row in details["features"] if row["feature_id"] == feature_id]
+    empty = {"status": "Not started", "needs_review": False, "review_reasons": [], "test_cases": 0}
+    return found[0] if found else empty
+
+
+def _sync_status(session: Session, case_set: TestCaseSet) -> None:
+    """Approved when every feature that has test cases is approved; otherwise Draft."""
+    session.flush()
+    needed = {c["feature_id"] for c in describe(session, case_set)["test_cases"]}
+    done = bool(needed) and needed <= set(case_set.approved_features)
+    if done and case_set.status != PlanStatus.APPROVED:
+        case_set.status, case_set.approved_at = PlanStatus.APPROVED, utc_now()
+    elif not done:
+        case_set.status, case_set.approved_at = PlanStatus.DRAFT, None
+    session.add(case_set)
+
+
+def _current_scenarios(session: Session, scenario_set: ScenarioSet | None) -> list[dict[str, Any]]:
+    return scenario_service.describe(session, scenario_set)["scenarios"] if scenario_set else []
+
+
+def _prints(scenarios: list[dict[str, Any]]) -> dict[str, list[Any]]:
+    """{scenario code: [feature id, fingerprint of what the scenario says]}."""
+    found = {}
+    for s in scenarios:
+        kind, priority = (str(getattr(s[k], "value", s[k])) for k in ("type", "priority"))
+        covers = [link["code"] for link in s["requirements"]]
+        parts = [s["module"], s["title"], s["description"], kind, priority, covers]
+        found[s["code"]] = [s["feature_id"], hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]]
+    return found
+
+
+def _saved_prints(session: Session, case_set: TestCaseSet) -> dict[str, list[Any]]:
+    """The set's record of its scenarios. An older set has none: it is worked out from the scenarios it was built on."""
+    if case_set.scenario_prints:
+        return case_set.scenario_prints
+    baseline = session.get(ScenarioSet, case_set.scenario_set_id) if case_set.scenario_set_id else None
+    return _prints(_current_scenarios(session, baseline)) if baseline else {}
+
+
+def _scenario_feature(
+    session: Session, project_id: int, scenario_code: str, fallback_codes: list[str] | None = None
+) -> int | None:
+    """The feature of a scenario in today's scenarios (or of the given requirement codes if it is gone)."""
+    snapshot = _scenario_snapshots(session, _latest_scenario_set(session, project_id)).get(scenario_code)
+    codes = snapshot["requirement_codes"] if snapshot else fallback_codes or []
+    feature_of = {r.code: r.feature_id for r in _requirements(session, project_id)}
+    return feature_of.get(codes[0]) if codes else None
 
 
 def _what_changed(link: dict[str, Any]) -> str:
@@ -313,10 +529,14 @@ def _what_changed(link: dict[str, Any]) -> str:
     return " and ".join(changes)
 
 
-def _editable_set(session: Session, project_id: int) -> TestCaseSet:
-    """The current set if it is a draft; otherwise a new draft copy (results included), so an approved set is kept."""
+def _editable_set(session: Session, project_id: int, touched: set[int | None]) -> TestCaseSet:
+    """Where an edit to these features goes: the current version, unless one of them is approved in it.
+
+    Then a new draft copy is made (results included), so an approved version is never changed. The copy keeps the
+    approvals of the features the edit does not touch.
+    """
     current = latest_set(session, project_id)
-    if current.status == PlanStatus.DRAFT:
+    if current.status == PlanStatus.DRAFT and not touched & set(current.approved_features):
         return current
     copy = TestCaseSet(
         project_id=project_id,
@@ -325,12 +545,14 @@ def _editable_set(session: Session, project_id: int) -> TestCaseSet:
         provider="manual",
         scenario_set_id=current.scenario_set_id,
         built_from=current.built_from,
+        scenario_prints=_saved_prints(session, current),
+        approved_features=[f for f in current.approved_features if f not in touched],
     )
     session.add(copy)
     session.flush()
     for case in _cases(session, current.id):
         session.add(TestCase(**case.model_dump(exclude={"id", "set_id"}), set_id=copy.id))
-    session.flush()
+    _sync_status(session, copy)
     return copy
 
 
@@ -343,7 +565,24 @@ def _design(fields: dict[str, Any]) -> dict[str, Any]:
         "expected_result": fields.get("expected_result", ""),
         "priority": Priority(fields.get("priority", Priority.MEDIUM)),
         "automation": Automation(fields.get("automation", Automation.NO)),
+        "fields": clean_fields(fields.get("fields") or {}),
     }
+
+
+def _own_format(session: Session, project: Project) -> dict[str, Any] | None:
+    """The team's own format for the AI, or None for the industry standard (the agent's plain rules)."""
+    fmt = formats.for_project(session, project)
+    return fmt if fmt["id"] is not None else None
+
+
+def clean_fields(fields: dict[str, Any]) -> dict[str, str]:
+    """Extra column values: text keys and values, empty values dropped, at most MAX_FIELDS."""
+    found = {}
+    for key, value in fields.items():
+        name, text = str(key).strip()[:80], str(value if value is not None else "").strip()[:5000]
+        if name and text and len(found) < MAX_FIELDS:
+            found[name] = text
+    return found
 
 
 def _known_scenario(session: Session, project_id: int, code: str) -> dict[str, Any]:

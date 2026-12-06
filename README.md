@@ -4,11 +4,18 @@ A project-based QA documentation assistant. It turns software requirements into 
 
 **Requirements → Analysis → Clarifications → QA Test Plan → Test Scenarios → Test Cases → RTM**
 
-AI agents draft each document. A person reviews and approves every one, and each step stays locked until the step before it is approved.
+AI agents draft each document. A person reviews and approves every one. In strict mode each step stays locked until
+the step before it is approved; in flexible mode the app warns about unapproved inputs and lets you go on.
+
+Work is organised the way a QA engineer works: a project is split into **features**, files and requirements belong
+to features, and each feature can be analysed and approved on its own. Test cases follow **your team's format**,
+read from an Excel sheet you already use. When you only need one document, the **QA tools** in the sidebar make it
+straight from a requirements file, without a project.
 
 ## Current status
 
-**Chunk 12: the Test Case Agent drafts step-by-step test cases from the approved scenarios, and testers record results without changing the approved version.**
+**Chunk 15: stable requirement codes and real change tracking, approval per feature, templates, Jira keys, test case
+formats from Excel, QA tools that work on their own, and the new look for the sidebar and the Projects page.**
 
 ## Run it locally
 
@@ -32,7 +39,30 @@ uvicorn backend.app.main:app --reload --port 8000
 | http://localhost:8000/docs | API documentation (Swagger UI) |
 | http://localhost:8000/redoc | API documentation (ReDoc) |
 
-Projects, files, requirements, clarifications, the QA plan, test scenarios and test cases are stored in the SQLite database at `data/qlarity.db`. The RTM and the document version history are still kept in the browser's local storage until chunks 13 and 14 move them to the server.
+Projects, features, files, requirements, clarifications, the QA plan, test scenarios, test cases, templates and test
+case formats are stored in the SQLite database at `data/qlarity.db`. The RTM and the requirement analysis version
+history are still kept in the browser's local storage for now (see the known limit under Requirement analysis).
+
+### The new look
+
+The sidebar and the Projects page have the new design for everyone: the Qlarity logo, the Figtree and Outfit fonts,
+calm project cards with QA progress, and small animations (cards rise in and lift, progress bars fill, the bin lifts
+its lid). The rest of the app is being moved over one page at a time.
+
+| Open | What you see |
+|---|---|
+| http://localhost:8000 | The live look: new sidebar and Projects page, other pages as before |
+| http://localhost:8000/?theme=new | Preview of the full new design on every page (remembered in this browser) |
+| http://localhost:8000/?theme=old | Back to the live look |
+
+The preview styles are in `frontend/assets/css/theme-new.css`. The live styles, `theme-live.css`, are made from them
+by a script; run it after changing `theme-new.css`:
+
+```powershell
+python scripts/make_live_css.py
+```
+
+Animations are switched off for anyone who turns on "reduce motion" in their system settings.
 
 ## Project structure
 
@@ -40,22 +70,33 @@ Projects, files, requirements, clarifications, the QA plan, test scenarios and t
 qlarity/
 ├── backend/
 │   ├── app/
+│   │   ├── agents/             # AI agents: requirement analysis, QA plan, scenarios, test cases
+│   │   ├── api/                # API routes, one file per area
 │   │   ├── core/
 │   │   │   └── config.py       # settings: paths, database URL
 │   │   ├── db/
-│   │   │   └── session.py      # database engine, table creation, sessions
-│   │   ├── models/
-│   │   │   └── project.py      # projects table
+│   │   │   └── session.py      # database engine, sessions
+│   │   ├── models/             # database tables
+│   │   ├── schemas/            # request and response shapes
+│   │   ├── services/           # the rules: gates, approvals, versions, exports
 │   │   └── main.py             # FastAPI app: startup, API routes, serves the frontend
+│   ├── migrations/             # Alembic database migrations
+│   ├── tests/                  # pytest tests
 │   └── requirements.txt        # pinned Python dependencies
-├── data/                       # local SQLite database (created on first run, not committed)
+├── data/                       # local SQLite database and uploads (created on first run, not committed)
 ├── frontend/
-│   ├── index.html              # page structure
+│   ├── index.html              # page structure, chooses the live look or the full preview
 │   └── assets/
 │       ├── css/
-│       │   └── styles.css      # design system and layout
+│       │   ├── styles.css      # design system and layout
+│       │   ├── theme-new.css   # the full new design (preview, ?theme=new)
+│       │   └── theme-live.css  # made from theme-new.css: the sidebar and the Projects page, for everyone
+│       ├── img/                # Qlarity logo (full and the Q mark)
 │       └── js/
-│           └── app.js          # UI logic, workflow gates, sample data
+│           ├── api.js          # calls to the server
+│           └── app.js          # UI logic, workflow gates
+├── scripts/
+│   └── make_live_css.py        # builds theme-live.css from theme-new.css
 ├── .gitignore
 └── README.md
 ```
@@ -77,9 +118,21 @@ qlarity/
 | 10 | QA Planning Agent | Done |
 | 11 | Test Scenario Agent | Done |
 | 12 | Test Case Generation Agent | Done |
-| 13 | RTM and Markdown/Excel export | Next |
-| 14 | Version history and change impact (Needs Review) | |
-| 15 | Tests, screenshots and documentation | |
+| 13 | RTM and Markdown/Excel export | In part: test cases export to Excel in the team's format; the RTM is still built in the browser |
+| 14 | Features, workflow modes, built-from records and input warnings | Done |
+| 15 | Stable codes, change tracking, approval per feature, templates, test case formats, QA tools, new look (sidebar and Projects) | Done |
+
+Next, in this order (each step is reviewed before the next starts):
+
+1. Import existing test cases
+2. Project setup and feature inventory
+3. Feature workspace screens
+4. Discovery mode
+5. Execution, regression and defect log
+6. Reports
+
+The new look moves to the remaining pages one page at a time. The login screen design is ready and will be built
+when login work starts.
 
 ## Planned tech stack
 
@@ -237,6 +290,80 @@ cases in each status.
 Each case links to one scenario and keeps a snapshot of that scenario's title and requirement codes. When the
 scenarios change and are approved again, the test cases need review: each changed link must be re-saved before
 **Mark as reviewed** works, and the set cannot be approved until then.
+
+### Features and approval per feature
+
+Requirements, test scenarios and test cases can be approved one feature at a time. The approval routes take an
+optional `feature_id` query parameter; without it they cover the whole project, as before.
+
+| Where | What `feature_id` does |
+|---|---|
+| `POST` / `DELETE /api/projects/{id}/requirements/approval` | Approve or reopen only that feature's requirements (its questions must be answered) |
+| `POST /api/projects/{id}/scenarios`, `/review`, `/approval` | Generate, review or approve only that feature's scenarios; the others are kept |
+| `POST /api/projects/{id}/test-cases`, `/review`, `/approval` | The same for test cases |
+
+The analysis (`POST /api/projects/{id}/analysis`) also takes `feature_ids` (only those features' files are read and
+only their requirements change), an optional `template_id` and `notes`. Existing approvals were carried over by the
+migration: approved requirements make each feature approved.
+
+### Requirement codes and change tracking
+
+- **Stable codes:** a REQ code is never handed out again, even after the requirement is deleted. Each analysis
+  keeps a summary of what changed since the last one.
+- **Fingerprints:** plans, scenario sets and scenario links remember the exact requirements they were built on.
+  **Needs Review** now appears only when a requirement they use really changed, not every time the requirements
+  are approved again.
+- **Jira keys:** a requirement can have an outside reference (for example a Jira key) typed by a person. The
+  requirements search finds it.
+
+### Templates
+
+Templates guide the AI (for example, a company's analysis layout). They are shared by every project.
+
+| Method | URL | Description |
+|---|---|---|
+| GET | `/api/templates` | List templates |
+| POST | `/api/templates` | Add a template (201) |
+| PATCH | `/api/templates/{id}` | Change a template |
+| DELETE | `/api/templates/{id}` | Delete a template (204) |
+
+### Test case formats
+
+A team's test case sheet becomes a format: its columns (who fills each one: the app, the AI, the tester, or a fixed
+value), dropdown values, ID style (a prefix and number of digits, for example `TC-001`, numbered per feature or across
+the project) and a few example rows. The Test Case Agent then writes in that format, and the Excel export uses the same layout. A project
+with no format uses the built-in industry-standard one.
+
+| Method | URL | Description |
+|---|---|---|
+| GET | `/api/test-case-formats` | List formats |
+| GET | `/api/test-case-formats/default` | The built-in industry-standard format |
+| POST | `/api/test-case-formats/preview` | Read a format from an uploaded Excel sheet (.xlsx or .xlsm, up to 10 MB), without saving. No AI is used |
+| GET | `/api/test-case-formats/{id}` | Get a format |
+| POST | `/api/test-case-formats` | Save a format (201) |
+| PATCH | `/api/test-case-formats/{id}` | Change a format |
+| DELETE | `/api/test-case-formats/{id}` | Delete a format (204) |
+| GET | `/api/projects/{id}/test-cases/export.xlsx` | Download the test cases as Excel in the project's format: one sheet per feature, the team's header style and dropdowns |
+
+Choose a project's format in **Project settings** (`test_case_format_id`). The team's status words are mapped to
+Qlarity's (for example "On Hold" counts as Blocked). Text that starts with `=` is written as plain text, so a
+spreadsheet never runs it as a formula.
+
+### QA tools
+
+The sidebar's **QA tools** make one document straight from a requirements document (upload or paste), without a
+project or approvals: Requirement Analysis, Clarifications, QA Test Plan, Test Scenarios, Test Cases and RTM. Each
+run is kept in that tool's own history. When the work grows, **Move into a project** turns a run into a normal
+project.
+
+| Method | URL | Description |
+|---|---|---|
+| POST | `/api/tools/{tool}/runs` | Run a tool on uploaded `files` and/or `pasted_text`, with an optional `name` and `test_case_format_id` (201). `tool` is `analysis`, `clarify`, `plan`, `scenarios`, `test_cases` or `rtm` |
+| POST | `/api/tools/runs/{id}/move` | Move a run into a project under a new name |
+
+A run runs every step it needs (for example analysis, then scenarios, then test cases). If the first step fails,
+nothing is kept; if a later step fails, the earlier results are kept and the message says so. Runs are not listed
+on the Projects page.
 
 ## Development
 

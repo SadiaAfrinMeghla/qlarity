@@ -23,11 +23,11 @@ def suggest(session: Session, project_id: int, output: str) -> dict:
     """
     project = get_project(session, project_id)
     if output == "plan":
-        blocked, warnings = plan_service.check_inputs(session, project)
-        sources = built_from.record(built_from.requirements(project))
+        blocked, warnings, case_set = plan_service.check_inputs(session, project)
+        sources = built_from.record(built_from.requirements(project), built_from.test_cases(case_set))
     elif output == "scenarios":
-        blocked, warnings, plan = scenario_service.check_inputs(session, project)
-        sources = built_from.record(built_from.requirements(project), built_from.plan(plan))
+        blocked, warnings = scenario_service.check_inputs(session, project)
+        sources = built_from.record(built_from.requirements(project))
     else:
         blocked, warnings, scenario_set = case_service.check_inputs(session, project)
         sources = case_service.built_from_inputs(session, project, scenario_set) if scenario_set else []

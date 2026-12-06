@@ -50,6 +50,18 @@ class ScenarioRead(BaseModel):
     type: ScenarioType
     priority: Priority
     requirements: list[LinkRead]
+    feature_id: int | None  # the feature of the first requirement it covers
+
+
+class ScenarioFeatureRead(BaseModel):
+    """One feature's scenarios in this version: each feature is approved and reviewed on its own."""
+
+    feature_id: int
+    name: str
+    scenarios: int
+    status: Literal["Draft", "Approved", "Not started"]
+    needs_review: bool
+    review_reasons: list[str]
 
 
 class ScenarioSetRead(BaseModel):
@@ -65,6 +77,8 @@ class ScenarioSetRead(BaseModel):
     review_reasons: list[str]  # plain sentences saying what changed
     built_from: list[BuiltFromRead]
     uncovered: list[str]  # requirement codes with no scenario
+    approved_features: list[int] = []
+    features: list[ScenarioFeatureRead] = []
     scenarios: list[ScenarioRead]
 
 

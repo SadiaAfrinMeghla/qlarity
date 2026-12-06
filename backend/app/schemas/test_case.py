@@ -3,12 +3,13 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from ..models.scenario import Priority
 from ..models.test_case import Automation, ExecutionStatus
 from ..models.test_plan import PlanStatus
 from .built_from import BuiltFromRead
+from .test_case_format import TestCaseFormatRead
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
@@ -28,6 +29,7 @@ class TestCaseIn(BaseModel):
     expected_result: Required
     priority: Priority = Priority.MEDIUM
     automation: Automation = Automation.NO
+    fields: dict[str, str] = Field(default_factory=dict, max_length=30)  # the format's extra columns
 
 
 class TestCaseUpdate(BaseModel):
@@ -43,6 +45,7 @@ class TestCaseUpdate(BaseModel):
     expected_result: Required | None = None
     priority: Priority | None = None
     automation: Automation | None = None
+    fields: dict[str, str] | None = Field(default=None, max_length=30)  # merged in; an empty value removes one
 
 
 class ResultIn(BaseModel):
@@ -52,6 +55,7 @@ class ResultIn(BaseModel):
     actual_result: Text = ""
     bug_ticket: Short = ""
     comment: Text = ""
+    fields: dict[str, str] = Field(default_factory=dict, max_length=30)  # the tester's extra columns
 
 
 class ScenarioLinkRead(BaseModel):
@@ -67,7 +71,9 @@ class TestCaseRead(BaseModel):
     __test__ = False
 
     code: str
+    display_id: str = ""  # the ID in the project's format (per feature numbering starts again at 1)
     scenario: ScenarioLinkRead
+    feature_id: int | None  # its scenario's feature
     requirement_codes: list[str]
     title: str
     preconditions: str
@@ -81,6 +87,20 @@ class TestCaseRead(BaseModel):
     bug_ticket: str
     comment: str
     executed_at: datetime | None
+    fields: dict[str, str] = {}  # extra columns of the project's format, by column name
+
+
+class TestCaseFeatureRead(BaseModel):
+    """One feature's test cases in this version: each feature is approved and reviewed on its own."""
+
+    __test__ = False
+
+    feature_id: int
+    name: str
+    test_cases: int
+    status: Literal["Draft", "Approved", "Not started"]
+    needs_review: bool
+    review_reasons: list[str]
 
 
 class TestCaseSetRead(BaseModel):
@@ -99,6 +119,9 @@ class TestCaseSetRead(BaseModel):
     built_from: list[BuiltFromRead]
     uncovered: list[str]  # scenario codes with no test case
     results: dict[str, int]  # how many cases have each execution status, every status listed
+    approved_features: list[int] = []
+    features: list[TestCaseFeatureRead] = []
+    format: TestCaseFormatRead | None = None  # the project's test case format (or the industry standard)
     test_cases: list[TestCaseRead]
 
 

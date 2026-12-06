@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from ..models.project import Project, utc_now
 from ..models.requirement import Question, QuestionStatus, Requirement, RequirementOrigin
-from . import exports, features
+from . import approvals, exports, features, requirement_codes
 from .projects import get_project
 
 
@@ -46,7 +46,7 @@ def answer_question(session: Session, project_id: int, code: str, answer: str) -
     question.answer = answer
     question.status = QuestionStatus.ANSWERED
     question.answered_at = utc_now()
-    _clear_approval(session, project_id)  # a changed answer means the requirements need approving again
+    _clear_approval(session, project_id, _question_features(session, project_id, question))  # approve again
     session.add(question)
     session.commit()
     session.refresh(question)
@@ -58,7 +58,7 @@ def reopen_question(session: Session, project_id: int, code: str) -> Question:
     question = _get_question(session, project_id, code)
     question.status = QuestionStatus.OPEN
     question.answered_at = None
-    _clear_approval(session, project_id)
+    _clear_approval(session, project_id, _question_features(session, project_id, question))
     session.add(question)
     session.commit()
     session.refresh(question)
@@ -66,9 +66,11 @@ def reopen_question(session: Session, project_id: int, code: str) -> Question:
 
 
 def approval_status(session: Session, project_id: int) -> dict:
+    """The whole project's approval, plus one row per feature (each feature can be approved on its own)."""
     project = get_project(session, project_id)
     requirements = list_requirements(session, project_id)
-    open_count = sum(1 for q in list_questions(session, project_id) if q.status == QuestionStatus.OPEN)
+    questions = list_questions(session, project_id)
+    open_count = sum(1 for q in questions if q.status == QuestionStatus.OPEN)
     blocker = _blocker(requirements, open_count, project)
     return {
         "approved": project.requirements_approved_at is not None,
@@ -77,48 +79,60 @@ def approval_status(session: Session, project_id: int) -> dict:
         "open_questions": open_count,
         "can_approve": blocker is None,
         "reason": blocker or "",
+        "features": _feature_rows(session, project_id, requirements, questions),
     }
 
 
-def approve(session: Session, project_id: int) -> dict:
+def approve(session: Session, project_id: int, feature_id: int | None = None) -> dict:
+    """Approve every feature's requirements, or only one feature's (`feature_id`)."""
     status = approval_status(session, project_id)
+    if feature_id is not None:
+        features.check_feature_ids(session, project_id, [feature_id])  # raises FeatureNotFoundError
+        status = next(row for row in status["features"] if row["feature_id"] == feature_id)
     if not status["can_approve"]:
         raise ApprovalError(status["reason"])
+    requirements = [r for r in list_requirements(session, project_id) if feature_id in (None, r.feature_id)]
     answered = {q.requirement_code for q in list_questions(session, project_id) if q.status == QuestionStatus.ANSWERED}
-    for req in list_requirements(session, project_id):
+    for req in requirements:
         if req.status != "Confirmed" and req.code in answered:  # its question is answered, so it is now clear
             req.status = "Confirmed"
             session.add(req)
-    project = session.get(Project, project_id)
-    project.requirements_approved_at = utc_now()
-    session.add(project)
+    approvals.approve(session, project_id, {r.feature_id for r in requirements if r.feature_id is not None})
     session.commit()
     return approval_status(session, project_id)
 
 
-def reopen_requirements(session: Session, project_id: int) -> dict:
+def reopen_requirements(session: Session, project_id: int, feature_id: int | None = None) -> dict:
+    """Un-approve every feature's requirements, or only one feature's (`feature_id`)."""
     project = get_project(session, project_id)
-    if project.requirements_approved_at is None:
-        raise ApprovalError("The requirements are not approved, so there is nothing to reopen.")
-    _clear_approval(session, project_id)
+    if feature_id is not None:
+        features.check_feature_ids(session, project_id, [feature_id])  # raises FeatureNotFoundError
+        if not approvals.is_approved(session, project_id, feature_id):
+            raise ApprovalError("This feature's requirements are not approved, so there is nothing to reopen.")
+        _clear_approval(session, project_id, {feature_id})
+    else:
+        if project.requirements_approved_at is None and not any(r["approved"] for r in _feature_rows(
+            session, project_id, list_requirements(session, project_id), list_questions(session, project_id)
+        )):  # fmt: skip
+            raise ApprovalError("The requirements are not approved, so there is nothing to reopen.")
+        _clear_approval(session, project_id)
     session.commit()
     return approval_status(session, project_id)
 
 
 def add_requirement(session: Session, project_id: int, fields: dict) -> Requirement:
     """A requirement written by a person. It is kept when the analysis runs again."""
+    project = get_project(session, project_id)
     taken = {r.code for r in list_requirements(session, project_id)}
-    number = 1
-    while f"REQ-{number:03d}" in taken:
-        number += 1
     requirement = Requirement(
         project_id=project_id,
-        code=f"REQ-{number:03d}",
+        code=requirement_codes.reserve_code(project, taken),
         origin=RequirementOrigin.MANUAL,
         feature_id=features.default_feature(session, project_id).id,
         **fields,
     )
-    _clear_approval(session, project_id)
+    _clear_approval(session, project_id, {requirement.feature_id})
+    session.add(project)
     session.add(requirement)
     session.commit()
     session.refresh(requirement)
@@ -134,15 +148,20 @@ def _get_requirement(session: Session, project_id: int, code: str) -> Requiremen
     return requirement
 
 
+# Fields that only point somewhere else. Changing them does not change what the requirement says.
+REFERENCE_FIELDS = {"external_ref"}
+
+
 def update_requirement(session: Session, project_id: int, code: str, changes: dict) -> Requirement:
     requirement = _get_requirement(session, project_id, code)
-    changed = False
+    changed = set()
     for field, value in changes.items():
         if getattr(requirement, field) != value:
             setattr(requirement, field, value)
-            changed = True
+            changed.add(field)
     if changed:
-        _clear_approval(session, project_id)
+        if changed - REFERENCE_FIELDS:  # a reference alone keeps the approval
+            _clear_approval(session, project_id, {requirement.feature_id})
         session.add(requirement)
         session.commit()
         session.refresh(requirement)
@@ -152,7 +171,7 @@ def update_requirement(session: Session, project_id: int, code: str, changes: di
 def delete_requirement(session: Session, project_id: int, code: str) -> None:
     requirement = _get_requirement(session, project_id, code)
     session.delete(requirement)
-    _clear_approval(session, project_id)
+    _clear_approval(session, project_id, {requirement.feature_id})
     session.commit()
 
 
@@ -181,8 +200,42 @@ def _blocker(requirements: list[Requirement], open_count: int, project: Project)
     return None
 
 
-def _clear_approval(session: Session, project_id: int) -> None:
-    project = session.get(Project, project_id)
-    if project.requirements_approved_at is not None:
-        project.requirements_approved_at = None
-        session.add(project)
+def _feature_rows(session: Session, project_id: int, requirements: list, questions: list) -> list[dict]:
+    """One approval row per feature. A question about the whole document ("—") is open for every feature."""
+    known = {r.code for r in requirements}
+    general = sum(1 for q in questions if q.status == QuestionStatus.OPEN and q.requirement_code not in known)
+    rows = []
+    for feature in features.list_features(session, project_id):
+        codes = {r.code for r in requirements if r.feature_id == feature.id}
+        open_count = general + sum(
+            1 for q in questions if q.status == QuestionStatus.OPEN and q.requirement_code in codes
+        )
+        if feature.requirements_approved_at is not None:
+            blocker = "This feature's requirements are already approved."
+        elif not codes:
+            blocker = "This feature has no requirements yet. Upload its file and analyse it first."
+        elif open_count:
+            plural = "questions are" if open_count > 1 else "question is"
+            blocker = f"{open_count} clarification {plural} still open for this feature. Answer them before approving."
+        else:
+            blocker = None
+        rows.append({"feature_id": feature.id, "name": feature.name,
+                     "approved": feature.requirements_approved_at is not None,
+                     "approved_at": feature.requirements_approved_at, "requirements": len(codes),
+                     "open_questions": open_count, "can_approve": blocker is None,
+                     "reason": blocker or ""})  # fmt: skip
+    return rows
+
+
+def _question_features(session: Session, project_id: int, question: Question) -> set[int | None] | None:
+    """The feature a question is about, or None (every feature) for a question about the whole document."""
+    query = select(Requirement.feature_id).where(
+        Requirement.project_id == project_id, Requirement.code == question.requirement_code
+    )
+    found = session.exec(query).first()
+    return None if found is None else {found}
+
+
+def _clear_approval(session: Session, project_id: int, feature_ids: set[int | None] | None = None) -> None:
+    """Un-approve the features a change touches (every feature when None), and the project as a whole."""
+    approvals.clear(session, project_id, feature_ids)

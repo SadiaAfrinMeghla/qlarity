@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlmodel import Session
 
 from ..ai import base
@@ -10,9 +10,12 @@ from ..ai.factory import get_provider
 from ..db.session import get_session
 from ..schemas.scenario import ScenarioIn, ScenarioSetRead, ScenarioUpdate, ScenarioVersionRead
 from ..services import scenarios as service
+from ..services.features import FeatureNotFoundError
 from ..services.projects import ProjectNotFoundError
 from .ai import ai_error
 from .blocked import AcceptWarnings, conflict
+
+FeatureId = Annotated[int | None, Query(ge=1, le=2**63 - 1, description="Only this feature; empty: all features")]
 
 router = APIRouter(prefix="/api/projects/{project_id}/scenarios", tags=["Test scenarios"])
 
@@ -49,12 +52,22 @@ def _http(error: Exception) -> HTTPException:
     summary="Generate test scenarios with the AI",
     responses={**NOT_FOUND, **BLOCKED, **AI_ERRORS},
 )
-def generate(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
-    """Built from the requirements and the QA plan. Unapproved or out-of-date inputs give a 409 with `warnings`; send
-    `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Each run makes a new version."""
+def generate(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
+    """Built from the requirements (all, or one feature's). Unapproved requirements give a 409 with `warnings`; send
+    `accept_warnings=true` to go ahead (flexible mode). Guided mode blocks. Each run makes a new version; with
+    `feature_id`, only that feature's scenarios are replaced and the others are kept."""
     try:
+        service.check_ready(session, project_id, accept_warnings, feature_id)  # gates before the AI is loaded
         provider = get_provider()
-        return service.describe(session, service.generate(session, project_id, provider, accept_warnings))
+        scenario_set = service.generate(session, project_id, provider, accept_warnings, feature_id)
+        return service.describe(session, scenario_set)
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (ProjectNotFoundError, service.ScenarioBlockedError) as error:
         raise _http(error)
     except base.AIError as error:
@@ -117,10 +130,17 @@ def delete(project_id: DbId, code: Code, session: Session = Depends(get_session)
     "/review", response_model=ScenarioSetRead, summary="Mark the scenarios as reviewed after a change",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+def mark_reviewed(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
     """Confirms the scenarios still hold for the current plan and requirements. Every link must be OK first."""
     try:
-        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings))
+        return service.describe(session, service.mark_reviewed(session, project_id, accept_warnings, feature_id))
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (*NOT_FOUND_ERRORS, service.ScenarioBlockedError) as error:
         raise _http(error)
 
@@ -129,8 +149,17 @@ def mark_reviewed(project_id: DbId, accept_warnings: AcceptWarnings = False, ses
     "/approval", response_model=ScenarioSetRead, summary="Approve the current scenarios",
     responses={**NOT_FOUND, **BLOCKED},
 )  # fmt: skip
-def approve(project_id: DbId, accept_warnings: AcceptWarnings = False, session: Session = Depends(get_session)):
+def approve(
+    project_id: DbId,
+    accept_warnings: AcceptWarnings = False,
+    feature_id: FeatureId = None,
+    session: Session = Depends(get_session),
+):
+    """Approves every feature's scenarios, or only one feature's (`feature_id`). The version counts as Approved
+    when every feature in it is approved."""
     try:
-        return service.describe(session, service.approve(session, project_id, accept_warnings))
+        return service.describe(session, service.approve(session, project_id, accept_warnings, feature_id))
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
     except (*NOT_FOUND_ERRORS, service.ScenarioBlockedError) as error:
         raise _http(error)

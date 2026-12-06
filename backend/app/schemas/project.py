@@ -47,6 +47,7 @@ class ProjectUpdate(BaseModel):
     start_date: date | None = None
     status: ProjectStatus | None = None
     workflow_mode: WorkflowMode | None = None
+    test_case_format_id: int | None = Field(default=None, ge=1)  # null: the industry-standard format
 
     @field_validator("name", "status", "description", "client", "project_type", "workflow_mode")
     @classmethod
@@ -69,5 +70,7 @@ class ProjectRead(BaseModel):
     start_date: date | None
     status: ProjectStatus
     workflow_mode: WorkflowMode
+    test_case_format_id: int | None = None  # the team's test case format; None uses the industry standard
+    tool: str | None = None  # set for a run of one sidebar tool, kept in that tool's history; None: a project
     created_at: datetime
     updated_at: datetime

@@ -51,14 +51,13 @@ def approve_new_plan(client, pid):
 
 @pytest.fixture
 def project(client, monkeypatch):
-    """Requirements approved and a QA plan approved: ready for scenarios."""
+    """Requirements approved: ready for scenarios. The QA plan comes later, after the test cases."""
     monkeypatch.setattr("backend.app.api.analysis.get_provider", lambda **kwargs: FakeProvider(answer=ANALYSIS))
     monkeypatch.setattr("backend.app.api.test_plans.get_provider", lambda **kwargs: FakeProvider(answer=PLAN))
     pid = client.post("/api/projects", json={"name": "Apex"}).json()["id"]
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "CHK-01 Add to cart"})
     client.put(f"/api/projects/{pid}/questions/Q-01/answer", json={"answer": "Visa and Mastercard"})
     approve_requirements(client, pid)
-    approve_new_plan(client, pid)
     return pid
 
 
@@ -81,10 +80,11 @@ def test_generate_scenarios(client, project, ai):
     }  # fmt: skip
     assert body["uncovered"] == [] and body["warnings"] == []
     content = ai.calls[0]["content"]
-    assert "REQ-002: Which cards? -> Visa and Mastercard" in content and "## Scope of Testing" in content
+    assert "REQ-002: Which cards? -> Visa and Mastercard" in content
+    assert "QA plan" not in content  # the plan is written after the test cases, so it is not an input
 
 
-def test_blocked_until_the_plan_is_approved(client, ai, monkeypatch):
+def test_blocked_until_requirements_are_approved_but_no_plan_is_needed(client, ai, monkeypatch):
     monkeypatch.setattr("backend.app.api.analysis.get_provider", lambda **kwargs: FakeProvider(answer=ANALYSIS))
     monkeypatch.setattr("backend.app.api.test_plans.get_provider", lambda **kwargs: FakeProvider(answer=PLAN))
     pid = client.post("/api/projects", json={"name": "New"}).json()["id"]
@@ -92,11 +92,9 @@ def test_blocked_until_the_plan_is_approved(client, ai, monkeypatch):
     client.post(f"/api/projects/{pid}/analysis", json={"pasted_text": "x"})
     assert "Approve the requirements first" in client.post(url(pid)).json()["detail"]
     client.put(f"/api/projects/{pid}/questions/Q-01/answer", json={"answer": "Visa"})
+    assert ai.calls == []  # no quota used while blocked
     approve_requirements(client, pid)
-    client.post(f"/api/projects/{pid}/test-plan")  # a draft plan is not enough
-    response = client.post(url(pid))
-    assert response.status_code == 409 and "Approve the QA plan first" in response.json()["detail"]
-    assert ai.calls == []  # no quota used
+    assert client.post(url(pid)).status_code == 201  # no plan exists, and none is needed
 
 
 @pytest.mark.parametrize("error, code", [(base.AIRateLimitError("quota"), 429), (base.AIUnavailableError("busy"), 503)])
@@ -162,7 +160,6 @@ def test_changed_requirement_is_flagged_then_reviewed_by_resaving_the_link(clien
     client.post(url(project))
     client.patch(f"/api/projects/{project}/requirements/REQ-002", json={"title": "Refunds"})
     approve_requirements(client, project)
-    approve_new_plan(client, project)
 
     body = client.get(url(project)).json()
     assert body["needs_review"] is True
@@ -175,7 +172,7 @@ def test_changed_requirement_is_flagged_then_reviewed_by_resaving_the_link(clien
     assert not_yet.status_code == 409 and "Review the links to REQ-002 first" in not_yet.json()["detail"]
     for code in ("TS-002", "TS-003"):  # the QA engineer checks each scenario and saves its link again
         client.patch(url(project, f"/items/{code}"), json={"requirement_codes": ["REQ-002"]})
-    reviewed = client.post(url(project, "/review")).json()
+    reviewed = client.get(url(project)).json()  # saving every changed link is the review
     assert (reviewed["needs_review"], reviewed["review_reasons"]) == (False, [])
     assert client.post(url(project, "/approval")).status_code == 200
 
@@ -183,7 +180,8 @@ def test_changed_requirement_is_flagged_then_reviewed_by_resaving_the_link(clien
 def test_reviewing_an_approved_set_makes_a_new_draft(client, project, ai):
     client.post(url(project))
     client.post(url(project, "/approval"))
-    approve_new_plan(client, project)
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Refunds"})  # a new requirement
+    approve_requirements(client, project)
     reviewed = client.post(url(project, "/review")).json()
     assert (reviewed["version"], reviewed["status"], reviewed["needs_review"]) == (2, "Draft", False)
 
@@ -205,11 +203,11 @@ def test_deleted_requirement_is_flagged_as_missing(client, project, ai):
     assert "TS-001 covers REQ-001, which no longer exists." in body["review_reasons"]
 
 
-def test_new_plan_version_makes_scenarios_need_review(client, project, ai):
+def test_a_new_plan_does_not_make_scenarios_need_review(client, project, ai):
     client.post(url(project))
-    approve_new_plan(client, project)
+    approve_new_plan(client, project)  # the plan comes after the scenarios, so it never changes them
     body = client.get(url(project)).json()
-    assert body["review_reasons"] == ["The QA plan changed after these scenarios were made."]
+    assert (body["needs_review"], body["review_reasons"]) == (False, [])
 
 
 def test_approve_and_not_twice(client, project, ai):
@@ -224,3 +222,36 @@ def test_missing_set_and_project_are_404(client, project):
     assert client.get(url(project)).status_code == 404
     assert client.get(url(999)).status_code == 404
     assert client.post(url(999, "/approval")).status_code == 404
+
+
+def test_approving_the_requirements_again_without_changes_does_not_flag_scenarios(client, project, ai):
+    client.post(url(project))
+    client.delete(f"/api/projects/{project}/requirements/approval")
+    approve_requirements(client, project)
+    body = client.get(url(project)).json()
+    assert (body["needs_review"], body["review_reasons"]) == (False, [])
+    assert client.post(url(project, "/approval")).status_code == 200
+
+
+def test_a_changed_description_flags_only_the_scenarios_that_cover_it(client, project, ai):
+    client.post(url(project))
+    client.patch(f"/api/projects/{project}/requirements/REQ-002", json={"description": "Visa only"})
+    approve_requirements(client, project)
+    body = client.get(url(project)).json()
+    assert [s["requirements"][0]["state"] for s in body["scenarios"]] == ["ok", "changed", "changed"]
+    assert [r for r in body["review_reasons"] if "REQ-" in r] == [
+        "TS-002 covers REQ-002, which changed.",
+        "TS-003 covers REQ-002, which changed.",
+    ]
+    for code in ("TS-002", "TS-003"):
+        client.patch(url(project, f"/items/{code}"), json={"requirement_codes": ["REQ-002"]})
+    assert client.get(url(project)).json()["needs_review"] is False
+
+
+def test_a_new_requirement_is_reported_and_cleared_by_review(client, project, ai):
+    client.post(url(project))
+    client.post(f"/api/projects/{project}/requirements", json={"title": "Refunds"})
+    approve_requirements(client, project)
+    body = client.get(url(project)).json()
+    assert "REQ-003 was added after these scenarios were made." in body["review_reasons"]
+    assert client.post(url(project, "/review")).json()["needs_review"] is False

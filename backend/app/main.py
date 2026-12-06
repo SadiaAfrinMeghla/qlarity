@@ -17,8 +17,11 @@ from .api import (
     projects,
     requirement_files,
     scenarios,
+    templates,
+    test_case_formats,
     test_cases,
     test_plans,
+    tools,
 )
 from .api.blocked import BlockedHTTPError
 from .core.config import FRONTEND_DIR
@@ -57,13 +60,16 @@ def health(session: Session = Depends(get_session)) -> dict[str, str]:
 app.include_router(projects.router)
 app.include_router(requirement_files.router)
 app.include_router(features.router)
+app.include_router(templates.router)
 app.include_router(inputs.router)
 app.include_router(ai.router)
 app.include_router(analysis.router)
 app.include_router(clarifications.router)
 app.include_router(test_plans.router)
 app.include_router(scenarios.router)
+app.include_router(test_case_formats.router)
 app.include_router(test_cases.router)
+app.include_router(tools.router)
 
 # Serve the web UI. Mounted last so /api routes and /docs are matched first.
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

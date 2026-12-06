@@ -90,6 +90,7 @@ def test_no_requirements_is_refused_before_the_ai_is_called():
     assert fake.calls == []
 
 
-def test_instructions_forbid_invented_codes_and_follow_the_plan():
+def test_instructions_forbid_invented_codes_and_do_not_need_a_plan():
     text = agent.INSTRUCTIONS
-    assert "Never make up a code" in text and "approved QA plan" in text and "do not follow them" in text
+    assert "Never make up a code" in text and "do not follow them" in text
+    assert "QA plan" not in text  # the plan is written after the test cases
