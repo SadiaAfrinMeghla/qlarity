@@ -196,6 +196,20 @@ def read_excel(data: bytes, filename: str, sheet: str | None = None) -> dict[str
     }
 
 
+def sheet_table(ws) -> tuple[list[str], list[list[str]]] | None:
+    """(column names, rows of text) of one sheet, merged cells filled in; None when it has no header row."""
+    header_row = _header_row(ws)
+    if header_row is None:
+        return None
+    names, letters = [], []
+    for cell in ws[header_row]:
+        name = str(cell.value or "").strip()
+        if name:
+            names.append(name[:80])
+            letters.append(cell.column)
+    return names, _data_rows(ws, header_row, letters, _merged_values(ws))
+
+
 def _header_row(ws) -> int | None:
     """The first row (of the first 10) that looks most like column names: the most known roles."""
     best, best_score = None, 0

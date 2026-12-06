@@ -241,7 +241,7 @@ def _feature_summary(
             "requirements": codes,
             "basis": "actual" if actual else "estimate",
             "reason": reason,
-            "scenarios": len({c["scenario"]["code"] for c in mine}),
+            "scenarios": len({c["scenario"]["code"] for c in mine if c["scenario"]["code"]}),
             "test_cases": len(mine),
             "by_priority": {p: sum(1 for c in mine if c["priority"].value == p) for p in ("High", "Medium", "Low")},
         })  # fmt: skip

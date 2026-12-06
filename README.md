@@ -9,13 +9,14 @@ the step before it is approved; in flexible mode the app warns about unapproved 
 
 Work is organised the way a QA engineer works: a project is split into **features**, files and requirements belong
 to features, and each feature can be analysed and approved on its own. Test cases follow **your team's format**,
-read from an Excel sheet you already use. When you only need one document, the **QA tools** in the sidebar make it
+read from an Excel sheet you already use, and test cases you already have can be **imported** from Excel. When you only need one document, the **QA tools** in the sidebar make it
 straight from a requirements file, without a project.
 
 ## Current status
 
-**Chunk 15: stable requirement codes and real change tracking, approval per feature, templates, Jira keys, test case
-formats from Excel, QA tools that work on their own, and the new look for the sidebar and the Projects page.**
+**Chunk 16: import existing test cases from Excel**, on top of chunk 15 (stable requirement codes and real change
+tracking, approval per feature, templates, Jira keys, test case formats from Excel, QA tools that work on their own,
+and the new look for the sidebar and the Projects page).
 
 ## Run it locally
 
@@ -121,15 +122,15 @@ qlarity/
 | 13 | RTM and Markdown/Excel export | In part: test cases export to Excel in the team's format; the RTM is still built in the browser |
 | 14 | Features, workflow modes, built-from records and input warnings | Done |
 | 15 | Stable codes, change tracking, approval per feature, templates, test case formats, QA tools, new look (sidebar and Projects) | Done |
+| 16 | Import existing test cases from Excel | Done |
 
 Next, in this order (each step is reviewed before the next starts):
 
-1. Import existing test cases
-2. Project setup and feature inventory
-3. Feature workspace screens
-4. Discovery mode
-5. Execution, regression and defect log
-6. Reports
+1. Project setup and feature inventory
+2. Feature workspace screens
+3. Discovery mode
+4. Execution, regression and defect log
+5. Reports
 
 The new look moves to the remaining pages one page at a time. The login screen design is ready and will be built
 when login work starts.
@@ -275,6 +276,8 @@ All under `/api/projects/{id}/test-cases`:
 | PUT | `/items/{code}/result` | Record a result: status, actual result, bug ticket and comment |
 | POST | `/review` | Mark the test cases as reviewed after the scenarios changed |
 | POST | `/approval` | Approve the current set |
+| POST | `/import/preview` | Read an Excel file of existing test cases (.xlsx or .xlsm, up to 10 MB) without saving. No AI is used |
+| POST | `/import` | Import it (201): the file again, plus `plan`, the choices confirmed in the preview (JSON) |
 
 The AI gets the scenarios in batches of 8, one request per batch, with only the requirements, clarification
 answers and plan sections each batch needs, so large projects stay inside the AI's output limit. The run is all or
@@ -290,6 +293,32 @@ cases in each status.
 Each case links to one scenario and keeps a snapshot of that scenario's title and requirement codes. When the
 scenarios change and are approved again, the test cases need review: each changed link must be re-saved before
 **Mark as reviewed** works, and the set cannot be approved until then.
+
+### Importing existing test cases
+
+A team that already has test cases in Excel brings them in with **Import from Excel** on the Test Cases tab. It
+works before any requirements or scenarios exist.
+
+- **One sheet is one feature.** A sheet goes into the feature of the same name, or a new feature is made for it.
+  Both can be changed in the preview.
+- **Each column gets a role**, guessed from its header (or taken from the project's test case format): title, steps,
+  expected result, actual result, status, comment and so on. Columns with no role of their own (for example
+  "Module / Pages") are kept on the test case under their own name. The preview shows every guess, and each one
+  can be changed, or the column left out.
+- **Results come in too.** Status words are mapped (for example "Pass" is Passed and "On Hold" is Blocked); an
+  unknown word becomes Not tested, with a warning.
+- **IDs:** each case gets a new code after the highest the project has used (TC-…). The original ID is kept as an
+  extra column. Rows without a title (blank or section rows) are skipped and counted.
+- **Nothing is saved until the preview is confirmed.** The import is a new **Draft** version, so an approved version
+  never changes; features the import does not touch keep their approval.
+- **Imported cases are not linked to scenarios.** They keep their own feature, never need review, and can be
+  approved without scenarios. When the AI makes test cases again, imported cases are kept, with their results. A
+  scenario column whose codes exist links the case; a requirement column fills its requirement codes (Qlarity codes
+  or Jira keys). Unknown codes are kept as text.
+- **Importing again:** for a feature that already has imported cases, choose to add the new ones or replace the
+  earlier imported ones.
+
+Up to 30 sheets and 2,000 test cases at a time.
 
 ### Features and approval per feature
 

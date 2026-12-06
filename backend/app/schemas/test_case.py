@@ -62,7 +62,7 @@ class ScenarioLinkRead(BaseModel):
     code: str
     title: str  # the scenario's title when the link was made
     requirement_codes: list[str]  # the scenario's requirement codes when the link was made
-    state: Literal["ok", "changed", "missing"]  # compared with today's scenarios
+    state: Literal["ok", "changed", "missing", "none"]  # compared with today's scenarios; none: not linked
     current_title: str
     current_requirement_codes: list[str]
 
@@ -133,3 +133,67 @@ class TestCaseVersionRead(BaseModel):
     provider: str
     created_at: datetime
     approved_at: datetime | None
+
+
+class ImportSheetRead(BaseModel):
+    """One sheet of the file: which feature it would go to and what it holds."""
+
+    sheet: str
+    rows: int
+    columns: list[str]
+    feature_id: int | None  # the feature of the same name, if there is one
+    new_feature: str  # otherwise, the name a new feature would get
+    include: bool  # suggested: it has rows and a title column
+    samples: list[dict[str, str]]
+    warnings: list[str]
+
+
+class ImportColumnRead(BaseModel):
+    name: str
+    role: str  # guessed from the header (or the project's format); "skip" leaves it out
+
+
+class ImportStatusRead(BaseModel):
+    label: str  # as written in the file, e.g. "Pass"
+    status: ExecutionStatus | None  # what it is saved as; None: unknown, saved as Not tested
+
+
+class ImportPreviewRead(BaseModel):
+    sheets: list[ImportSheetRead]
+    columns: list[ImportColumnRead]
+    statuses: list[ImportStatusRead]
+    features: list[dict[str, int | str]]
+    roles: list[str]
+
+
+class ImportSheetResult(BaseModel):
+    sheet: str
+    feature_id: int
+    imported: int
+    skipped: int  # rows with no title (blank or section rows)
+
+
+class ImportSummaryRead(BaseModel):
+    imported: int
+    skipped: int
+    replaced: int  # earlier imported cases removed because their sheet was imported again with replace
+    sheets: list[ImportSheetResult]
+    warnings: list[str]
+
+
+class ImportResultRead(BaseModel):
+    summary: ImportSummaryRead
+    test_cases: TestCaseSetRead
+
+
+class ImportSheetPlan(BaseModel):
+    sheet: str = Field(max_length=100)
+    include: bool = True
+    feature_id: int | None = Field(default=None, ge=1, le=2**63 - 1)  # an existing feature, or
+    new_feature: str = Field(default="", max_length=80)  # the name of a new one
+    replace: bool = False  # remove the feature's earlier imported (not linked) cases first
+
+
+class ImportPlan(BaseModel):
+    columns: dict[str, str] = Field(default_factory=dict, max_length=200)  # {column name: role}
+    sheets: list[ImportSheetPlan] = Field(max_length=30)

@@ -595,8 +595,9 @@ function docActions(p,k,o={}){
 /* broken links: things pointing at deleted requirements or scenarios */
 function broken(p){
   const R=new Set(p.reqs.map(r=>r.id)),T=new Set(p.scen.map(s=>s.id));
-  return {scen:p.scen.filter(s=>ids(s.req).some(x=>!R.has(x))).map(s=>s.id),tc:p.tc.filter(t=>!T.has(t.ts)||ids(t.req).some(x=>!R.has(x))).map(t=>t.id)};
+  return {scen:p.scen.filter(s=>ids(s.req).some(x=>!R.has(x))).map(s=>s.id),tc:p.tc.filter(t=>(t.ts&&!T.has(t.ts))||ids(t.req).some(x=>!R.has(x))).map(t=>t.id)};
 }
+const tsCell=t=>t.link&&t.link.state==='none'?'<span class="note" title="Imported: not linked to a scenario yet">Not linked</span>':esc(t.ts);
 const brokenBadge='<span class="badge b-bad" title="Links to a deleted requirement or scenario">Broken link</span>';
 /* ---------- sidebar & frame ---------- */
 function sidebar(){
@@ -821,12 +822,12 @@ T.tc=p=>{
   const gaps=!review&&gapList.length?gateBox(`Check coverage: ${gapList.map(esc).join(' ')}`):'';
   const bk=broken(p).tc,top0=(g?gateBox(g):info?review+gaps:p.nr.tc?gateBox('Scenarios or requirements changed after these test cases were generated. Review them and approve again.','red'):'')+(!info&&bk.length?gateBox(`${bk.join(', ')} point${bk.length>1?'':'s'} to a deleted scenario or requirement. Edit or delete ${bk.length>1?'them':'it'}.`,'red'):'');
   const top=top0+builtNote(info)+inputsNote(p,'test-cases');
-  if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('list-checks','No test cases yet',`Detailed positive, negative, boundary and edge-case test cases are generated from approved scenarios${pf?' of '+pf.name:''}. IDs are assigned by the app, not the AI.${p.features.length>1?' Pick a feature to make test cases for that feature only.':''}`,(p.features.length>1?`<div class="toolbar" style="justify-content:center;margin-bottom:10px">${featPick(p,'tfeat')}</div>`:'')+btn(pf?`Generate for ${pf.name}`:'Generate Test Cases','run',{cls:'ai',x:'tc',icon:'sparkles',why:U.busy?'An agent is already running.':g}))}</div>`;
+  if(!c)return top+loading(p)+`<div class="card">${U.busy?'':empty('list-checks','No test cases yet',`Detailed positive, negative, boundary and edge-case test cases are generated from approved scenarios${pf?' of '+pf.name:''}. IDs are assigned by the app, not the AI.${p.features.length>1?' Pick a feature to make test cases for that feature only.':''}`,(p.features.length>1?`<div class="toolbar" style="justify-content:center;margin-bottom:10px">${featPick(p,'tfeat')}</div>`:'')+btn(pf?`Generate for ${pf.name}`:'Generate Test Cases','run',{cls:'ai',x:'tc',icon:'sparkles',why:U.busy?'An agent is already running.':g})+`<p class="note" style="margin-top:14px">Already have test cases in Excel? ${impBtn('sm')}</p>`)}</div>`;
   const list=p.tc.filter(t=>match(t,'tcq')&&(!pf||t.feat===pf.id)&&(!U.q.tcs||t.ts===U.q.tcs)&&(!U.q.tst||t.st===U.q.tst)&&(!U.q.tauto||t.auto===U.q.tauto));
   return top+loading(p)+`<div class="card"><div class="card-h"><h2>Test Cases <span class="note">(${pf?`${p.tc.filter(t=>t.feat===pf.id).length} in ${esc(pf.name)}, ${p.tc.length} in all`:p.tc.length})</span></h2>${docActions(p,'tc',{extra:btn(pf?`Generate for ${pf.name}`:'Regenerate','run',{cls:'ai',x:'tc',icon:'sparkles',why:U.busy?'An agent is already running.':g})})}</div>
-  <div class="toolbar">${searchBox('tcq','Search test cases')}${featPick(p,'tfeat')}${sel('tcs',p.scen.filter(s=>!pf||s.feat===pf.id).map(s=>s.id),'Scenario')}${sel('tst',TC_STAT,'Status')}${sel('tauto',['Yes','No','Candidate'],'Automation')}<span class="push">${btn('Add test case','editTc',{cls:'sec',icon:'plus'})}</span></div>
+  <div class="toolbar">${searchBox('tcq','Search test cases')}${featPick(p,'tfeat')}${sel('tcs',p.scen.filter(s=>!pf||s.feat===pf.id).map(s=>s.id),'Scenario')}${sel('tst',TC_STAT,'Status')}${sel('tauto',['Yes','No','Candidate'],'Automation')}<span class="push row" style="gap:8px">${impBtn()}${btn('Add test case','editTc',{cls:'sec',icon:'plus'})}</span></div>
   ${ownFmt(p)?fmtTable(p,ownFmt(p),list,bk):`<div class="tw"><table><thead><tr>${['Testcase ID','Stories covered','Test scenario','Test case','Test Steps','Expected res','Actual result','Status','Bug tickets','Automation','Comment',''].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>
-  ${list.map(t=>`<tr><td class="nw"><b>${t.id}</b>${!t.link&&bk.includes(t.id)?'<br>'+brokenBadge:''}</td><td class="nw">${esc(t.req)}</td><td class="nw">${esc(t.ts)}${t.link&&t.link.state!=='ok'?`<br><span class="badge ${t.link.state==='missing'?'b-bad':'b-warn'}" title="${t.link.state==='missing'?esc(t.ts)+' no longer exists':esc(t.ts)+' was “'+esc(t.link.title)+'”, now “'+esc(t.link.current_title)+'”'}">${esc(t.ts)} ${t.link.state==='missing'?'deleted':'changed'}</span>`:''}</td><td style="min-width:180px">${esc(t.title)}${t.pre?`<br><span class="note">Pre: ${esc(t.pre)}</span>`:''}${t.data?`<br><span class="note">Data: ${esc(t.data)}</span>`:''}</td><td class="pre">${esc(t.steps)}</td><td style="min-width:200px">${esc(t.exp)}</td><td>${esc(t.act)||'<span class="note">—</span>'}</td><td>${badge(t.st)}</td><td>${esc(t.bug)||'<span class="note">—</span>'}</td><td>${badge(t.auto)}</td><td>${esc(t.com)||'<span class="note">—</span>'}</td>
+  ${list.map(t=>`<tr><td class="nw"><b>${t.id}</b>${!t.link&&bk.includes(t.id)?'<br>'+brokenBadge:''}</td><td class="nw">${esc(t.req)}</td><td class="nw">${tsCell(t)}${t.link&&!['ok','none'].includes(t.link.state)?`<br><span class="badge ${t.link.state==='missing'?'b-bad':'b-warn'}" title="${t.link.state==='missing'?esc(t.ts)+' no longer exists':esc(t.ts)+' was “'+esc(t.link.title)+'”, now “'+esc(t.link.current_title)+'”'}">${esc(t.ts)} ${t.link.state==='missing'?'deleted':'changed'}</span>`:''}</td><td style="min-width:180px">${esc(t.title)}${t.pre?`<br><span class="note">Pre: ${esc(t.pre)}</span>`:''}${t.data?`<br><span class="note">Data: ${esc(t.data)}</span>`:''}</td><td class="pre">${esc(t.steps)}</td><td style="min-width:200px">${esc(t.exp)}</td><td>${esc(t.act)||'<span class="note">—</span>'}</td><td>${badge(t.st)}</td><td>${esc(t.bug)||'<span class="note">—</span>'}</td><td>${badge(t.auto)}</td><td>${esc(t.com)||'<span class="note">—</span>'}</td>
   <td class="act">${btn('','editTc',{cls:'sec sm only',x:t.id,icon:'pencil',tip:'Edit'})}${btn('','delTc',{cls:'danger sm only',x:t.id,icon:'trash-2',tip:'Delete (RTM updates)'})}</td></tr>`).join('')||`<tr><td colspan="12">${empty('search-x','No test cases match','Clear the search or filters.')}</td></tr>`}</tbody></table></div>`}
   <p class="note" style="padding:12px var(--cx);border-top:1px solid var(--line)">${info?fmtNote(p)+'Results: '+TC_STAT.filter(x=>info.results[x]).map(x=>`${badge(x)} ${info.results[x]}`).join(' &nbsp;')+' &nbsp;·&nbsp; Recording a result keeps the version and the approval.':'Test execution is out of scope for version 1. Status stays Not tested unless you edit it.'}</p></div>`;
 };
@@ -972,7 +973,7 @@ function fmtCell(p,F,c,t,bk){
     case 'id':return `<td class="nw"><b>${esc(t.did)}</b>${t.did!==t.id?`<br><span class="note" title="The code the RTM and history use">${t.id}</span>`:''}${!t.link&&bk.includes(t.id)?'<br>'+brokenBadge:''}</td>`;
     case 'feature':return `<td>${esc((p.features.find(x=>x.id===t.feat)||{}).name||'')}</td>`;
     case 'requirement':return `<td class="nw">${txt(t.req)}</td>`;
-    case 'scenario':return `<td class="nw">${esc(t.ts)}${t.link&&t.link.state!=='ok'?`<br><span class="badge ${t.link.state==='missing'?'b-bad':'b-warn'}">${esc(t.ts)} ${t.link.state==='missing'?'deleted':'changed'}</span>`:''}</td>`;
+    case 'scenario':return `<td class="nw">${tsCell(t)}${t.link&&!['ok','none'].includes(t.link.state)?`<br><span class="badge ${t.link.state==='missing'?'b-bad':'b-warn'}">${esc(t.ts)} ${t.link.state==='missing'?'deleted':'changed'}</span>`:''}</td>`;
     case 'title':return `<td style="min-width:180px">${esc(t.title)}</td>`;
     case 'steps':return `<td class="pre" style="min-width:220px">${esc(t.steps)}</td>`;
     case 'expected':return `<td style="min-width:180px">${esc(t.exp)}</td>`;
@@ -1028,6 +1029,37 @@ function fmtModal(m){
    ${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div>
    <div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save format</button></div></form>`;
 }
+/* Import existing test cases from Excel: read the file (no AI, nothing saved), the person checks it, then import */
+const impBtn=(sm='')=>`<label class="btn sec ${sm}" style="margin:0">${ic('upload')}Import from Excel<input type="file" id="tcImpFile" accept=".xlsx,.xlsm" hidden></label>`;
+const IMP_ROLE={title:'Test case title',steps:'Steps',expected:'Expected result',preconditions:'Preconditions',test_data:'Test data',priority:'Priority',automation:'Automation',actual:'Actual result',status:'Status (the result)',bug:'Bug ID',comment:'Comment',requirement:'Requirement IDs (REQ or Jira key)',scenario:'Scenario ID (links the case)',id:'Original ID (kept as an extra column)',ai:'Extra column (kept by its name)',skip:'Do not import'};
+async function tcImpPreview(file){
+  const p=P();U.tcImpFile=file;toast(`Reading ${file.name}…`);
+  try{const r=await api.previewTestCaseImport(p.id,file);
+    U.modal={kind:'tcImp',pid:p.id,name:file.name,pv:r,sheets:r.sheets.map(s=>({...s,fsel:s.feature_id?String(s.feature_id):'new',replace:false})),cols:r.columns.map(c=>({...c,role:IMP_ROLE[c.role]?c.role:'ai'}))};renderModal()}
+  catch(err){toast(err.message,'bad')}
+}
+function tcImpRead(m){ // copy the choices into m, so a redraw keeps them
+  if(!$('tis0')&&m.sheets.length)return;
+  m.sheets.forEach((s,i)=>{if(!$('tis'+i))return;s.include=$('tis'+i).checked;s.fsel=$('tif'+i).value;if($('tin'+i))s.new_feature=$('tin'+i).value.trim();s.replace=$('tir'+i)?$('tir'+i).value==='replace':false});
+  m.cols.forEach((c,i)=>{if($('tic'+i))c.role=$('tic'+i).value});
+}
+function tcImpModal(m,p){
+  const feats=m.pv.features,n=m.sheets.filter(s=>s.include).reduce((a,s)=>a+s.rows,0),title=m.cols.some(c=>c.role==='title');
+  const fsel=(s,i)=>`<select id="tif${i}" aria-label="Feature for ${esc(s.sheet)}" style="width:100%">${feats.map(f=>`<option value="${f.id}" ${String(f.id)===s.fsel?'selected':''}>${esc(f.name)}</option>`).join('')}<option value="new" ${s.fsel==='new'?'selected':''}>New feature…</option></select>${s.fsel==='new'?`<input id="tin${i}" maxlength="80" value="${esc(s.new_feature)}" placeholder="New feature name" aria-label="New feature name for ${esc(s.sheet)}" style="margin-top:6px;width:100%">`:''}`;
+  const had=s=>s.fsel!=='new'&&p.tc.some(t=>String(t.feat)===s.fsel&&t.link&&t.link.state==='none');
+  const rows=m.sheets.map((s,i)=>`<tr><td style="text-align:center"><input type="checkbox" id="tis${i}" ${s.include?'checked':''} ${s.columns.length?'':'disabled'} aria-label="Import ${esc(s.sheet)}"></td><td><b>${esc(s.sheet)}</b>${s.samples.slice(0,2).map(x=>`<div class="note" title="${esc(x.title)}">${esc(x.title.length>90?x.title.slice(0,88)+'…':x.title)}</div>`).join('')}${s.warnings.map(w=>`<div class="note" style="color:var(--warn,#b45309)">${esc(w)}</div>`).join('')}</td><td class="nw">${s.rows}</td><td style="min-width:200px">${s.columns.length?fsel(s,i):'—'}</td><td style="min-width:170px">${had(s)?`<select id="tir${i}" aria-label="Earlier imports in this feature" style="width:100%"><option value="add">Keep them, add these</option><option value="replace" ${s.replace?'selected':''}>Replace them with these</option></select>`:'<span class="note">—</span>'}</td></tr>`).join('');
+  const cols=m.cols.map((c,i)=>`<tr><td><b>${esc(c.name)}</b></td><td><select id="tic${i}" aria-label="${esc(c.name)} is imported as" style="width:100%">${Object.keys(IMP_ROLE).map(r=>`<option value="${r}" ${r===c.role?'selected':''}>${IMP_ROLE[r]}</option>`).join('')}</select></td></tr>`).join('');
+  const sts=m.pv.statuses.map(s=>`<span class="nw">${esc(s.label)} → ${s.status?badge(s.status):'<b>unknown</b>, saved as Not tested'}</span>`).join(' &nbsp;·&nbsp; ');
+  return `<form class="modal wide" id="tcImpForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">Import test cases</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb" style="max-height:66vh;overflow:auto">
+   <p class="note" style="margin-top:0">Read from <b>${esc(m.name)}</b>. Nothing is saved yet and nothing is sent to the AI. Each sheet goes into one feature. The test cases come in as a <b>Draft</b>, not linked to scenarios, with their results; approve each feature when you have checked it. They get new IDs (TC-…); the original ID is kept.</p>
+   <div class="field"><label>Sheets</label></div>
+   <div class="tw" style="border:1px solid var(--line);border-radius:8px"><table><thead><tr><th>Import</th><th>Sheet</th><th>Test cases</th><th>Into feature</th><th>Earlier imports</th></tr></thead><tbody>${rows}</tbody></table></div>
+   <div class="field" style="margin-top:16px"><label>Columns</label><span class="note">What each column holds. Change any guess that is wrong. Extra columns are kept on the test case under their own name.</span></div>
+   <div class="tw" style="border:1px solid var(--line);border-radius:8px"><table><thead><tr><th>Column in your file</th><th>Imported as</th></tr></thead><tbody>${cols}</tbody></table></div>
+   ${sts?`<p class="note" style="margin-top:12px"><b>Results:</b> ${sts}</p>`:''}
+   ${title?'':'<div class="err">Pick the column that holds the test case title.</div>'}${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div>
+   <div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit" ${m.busy||!n||!title?'disabled':''}>${m.busy?'Importing…':`Import ${n} test case${n===1?'':'s'}`}</button></div></form>`;
+}
 function fmtCard(){
   const list=U.fmts||[],used=id=>S.projects.filter(p=>p.fmt===id).map(p=>p.name);
   return `<div class="card"><div class="card-h"><h2>Test case formats</h2><label class="btn sec sm" style="margin:0">${ic('upload')}Upload your Excel<input type="file" id="fmtFile" accept=".xlsx,.xlsm" hidden></label></div>
@@ -1053,6 +1085,7 @@ function renderModal(){
    <div class="field"><label for="ps">Start Date</label><input id="ps" type="date" value="${esc(e.start||today())}"></div><div class="field"><label for="pst">Project Status</label><select id="pst" style="width:100%">${['Not Started','In Progress','On Hold','Completed'].map(o=>`<option ${o===(e.status||'Not Started')?'selected':''}>${o}</option>`).join('')}</select></div></div></div>
    <div class="mf">${m.edit?`<button type="button" class="btn danger" data-a="delProject" style="margin-right:auto">${ic('trash-2')}Delete project</button>`:''}<button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">${m.edit?'Save changes':'Create project'}</button></div></form>`}
   if(m.kind==='fmt')h=fmtModal(m);
+  if(m.kind==='tcImp')h=tcImpModal(m,p);
   if(m.kind==='toolMove')h=`<form class="modal" id="toolMoveForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">Move into a project</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><p class="note" style="margin-top:0">Everything made so far moves with it. It then shows in Projects, and you can add features, more documents and approvals.</p><div class="field"><label for="tmn">Project name *</label><input id="tmn" maxlength="120" value="${esc(m.draft||'')}">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div></div><div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Move</button></div></form>`;
   if(m.kind==='tplEdit'){const t=(U.tpls||[]).find(z=>z.id===m.id)||{};h=`<form class="modal" id="tplForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.id?'Edit':'New'} analysis template</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><div class="field"><label for="tn">Name *</label><input id="tn" maxlength="80" value="${esc(m.draftName!=null?m.draftName:t.name||'')}"></div><div class="field"><label for="ti">Guidance for the AI</label><textarea id="ti" rows="6" maxlength="4000" placeholder="For example: pay extra attention to security and login. Use the word 'order', not 'purchase'.">${esc(m.draftIns!=null?m.draftIns:t.instructions||'')}</textarea>${m.err?`<div class="err">${esc(m.err)}</div>`:''}<span class="note">It guides what the AI looks at. It cannot add requirements that are not in the documents.</span></div></div><div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save</button></div></form>`}
   if(m.kind==='feat'){const f=p.features.find(z=>z.id===m.id)||{};h=`<form class="modal" id="featForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">Rename feature</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb"><div class="field"><label for="fn">Feature name *</label><input id="fn" maxlength="80" value="${esc(m.draft!=null?m.draft:f.name||'')}">${m.err?`<div class="err">${esc(m.err)}</div>`:''}</div></div><div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save</button></div></form>`}
@@ -1074,7 +1107,7 @@ function renderModal(){
    <div class="mf"><button type="button" class="btn sec" data-a="close">Cancel</button><button class="btn" type="submit">Save scenario</button></div></form>`}
   if(m.kind==='tc'){const t=m.id?p.tc.find(x=>x.id===m.id):{auto:'No',st:'Not tested',fields:{}},rs=ids(t.req),F=ownFmt(p),L=(r,d)=>esc(colName(F,r)||d);h=`<form class="modal wide" id="tcForm" role="dialog" aria-modal="true" aria-labelledby="mt"><div class="mh"><h2 id="mt">${m.id?'Edit '+m.id:'Add test case · ID '+nextId(p.tc,'TC-')+' (assigned by the app)'}</h2><button type="button" class="icon-btn" data-a="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
    <div class="two">${p.tcInfo?`<div class="field"><label>Stories covered</label><p class="note">${t.req?esc(t.req)+'. ':''}Taken from the scenario when you save.</p></div>`:`<div class="field"><label>Stories covered (REQ IDs) *</label><div class="checks">${p.reqs.map(r=>`<label><input type="checkbox" name="treq" value="${r.id}" ${rs.includes(r.id)?'checked':''}>${r.id}</label>`).join('')}</div></div>`}
-   <div><div class="field"><label for="tts">Test scenario *</label><select id="tts" style="width:100%"><option value="">Select a scenario</option>${t.ts&&!p.scen.some(s=>s.id===t.ts)?`<option value="" selected>${esc(t.ts)} (deleted) - pick another</option>`:''}${p.scen.map(s=>`<option value="${s.id}" ${s.id===t.ts?'selected':''}>${s.id} · ${esc(s.title)}</option>`).join('')}</select></div>
+   <div><div class="field"><label for="tts">Test scenario${t.link&&t.link.state==='none'?'':' *'}</label><select id="tts" style="width:100%"><option value="">${t.link&&t.link.state==='none'?'Not linked yet (imported)':'Select a scenario'}</option>${t.ts&&!p.scen.some(s=>s.id===t.ts)?`<option value="" selected>${esc(t.ts)} (deleted) - pick another</option>`:''}${p.scen.map(s=>`<option value="${s.id}" ${s.id===t.ts?'selected':''}>${s.id} · ${esc(s.title)}</option>`).join('')}</select></div>
    <div class="field"><label for="ttl">${L('title','Test case')} *</label><input id="ttl" value="${esc(t.title||'')}"></div></div></div>
    <div class="two"><div class="field"><label for="tsp">${L('steps','Test Steps')}</label><textarea id="tsp" rows="4" placeholder="1. ...&#10;2. ...">${esc(t.steps||'')}</textarea></div><div class="field"><label for="tex">${L('expected','Expected res')}</label><textarea id="tex" rows="4">${esc(t.exp||'')}</textarea></div></div>
    <div class="two"><div class="field"><label for="tpre">Preconditions</label><textarea id="tpre" rows="2">${esc(t.pre||'')}</textarea></div><div class="field"><label for="tdat">Test data</label><textarea id="tdat" rows="2">${esc(t.data||'')}</textarea></div></div>
@@ -1333,6 +1366,8 @@ document.addEventListener('change',e=>{
   if(t.id==='file'){addFiles(t.files);return}
   if(t.id==='toolFile'){const k=S.r.tab;U.toolFiles=U.toolFiles||{};U.toolFiles[k]=(U.toolFiles[k]||[]).concat([...t.files]).slice(0,10);t.value='';render();return}
   if(t.id==='toolFmt'){U.toolFmt=t.value?+t.value:null;return}
+  if(t.id==='tcImpFile'){const f=t.files[0];t.value='';if(f)tcImpPreview(f);return}
+  if(U.modal&&U.modal.kind==='tcImp'&&/^ti[sfrc]\d/.test(t.id)){tcImpRead(U.modal);renderModal();return}
   if(t.id==='fmtFile'){const f=t.files[0];t.value='';if(f)fmtPreview(f);return}
   if(t.id==='fsheet'&&U.modal&&U.modal.kind==='fmt'){fmtPreview(U.fmtFile,t.value);return}
   if(d.bind==='paste'){const p=P();if(p.pasted.trim()&&p.status==='Not Started')p.status='In Progress';save();render()}
@@ -1400,18 +1435,29 @@ document.addEventListener('submit',async e=>{
       catch(err){m.err=err.message;renderModal();return}}
     else if(id)Object.assign(p.scen.find(s=>s.id===id),o);else{id=nextId(p.scen,'TS-');p.scen.push(Object.assign({id},o))}
     closeModal();touched(p,'scen');log(p,'info',`${ME()} ${m.id?'edited':'added'} ${id} in ${p.name}`);save();render();toast(`${id} saved.`);return}
+  if(f.id==='tcImpForm'){tcImpRead(m);const p=P(m.pid);
+    const sheets=m.sheets.map(s=>({sheet:s.sheet,include:!!s.include,feature_id:s.fsel!=='new'?+s.fsel:null,new_feature:s.fsel==='new'?(s.new_feature||''):'',replace:!!s.replace}));
+    if(!sheets.some(s=>s.include)){m.err='Tick at least one sheet to import.';renderModal();return}
+    if(sheets.some(s=>s.include&&!s.feature_id&&!s.new_feature.trim())){m.err='Name the new feature for each sheet you import.';renderModal();return}
+    m.busy=true;m.err='';renderModal();
+    try{const r=await api.importTestCases(p.id,U.tcImpFile,{columns:Object.fromEntries(m.cols.map(c=>[c.name,c.role])),sheets}),s=r.summary;
+      await loadFeatures(p);applyTc(p,r.test_cases);newVersion(p,'tc',ME());if(p.status==='Not Started')p.status='In Progress';
+      log(p,'info',`${ME()} imported ${s.imported} test cases from ${m.name} into ${p.name}`);closeModal();save();render();
+      toast(`${s.imported} test case${s.imported===1?'':'s'} imported as a Draft${s.skipped?` (${s.skipped} row${s.skipped===1?'':'s'} without a title skipped)`:''}${s.replaced?`, ${s.replaced} earlier replaced`:''}.${s.warnings.length?' Some values were not recognised: see the note above the table.':''}`)}
+    catch(err){m.busy=false;m.err=err.message;renderModal()}
+    return}
   if(f.id==='tcForm'){const rs=[...f.querySelectorAll('[name=treq]:checked')].map(c=>c.value);
-    if(!p.tcInfo&&!rs.length){m.err='Select at least one REQ ID in Stories covered.';renderModal();return}if(!$('tts').value){m.err='Select the test scenario.';renderModal();return}if(!v('ttl')){m.err='Test case title is required.';renderModal();return}
+    if(!p.tcInfo&&!rs.length){m.err='Select at least one REQ ID in Stories covered.';renderModal();return}const unlinked=m.id&&(p.tc.find(t=>t.id===m.id)||{}).link&&p.tc.find(t=>t.id===m.id).link.state==='none';if(!$('tts').value&&!unlinked){m.err='Select the test scenario.';renderModal();return}if(!v('ttl')){m.err='Test case title is required.';renderModal();return}
     if(p.tcInfo&&(!$('tsp').value.trim()||!v('tex'))){m.err='Test steps and the expected result are required.';renderModal();return}
     const F=ownFmt(p),ex=extraValues(F),old0=m.id&&p.tc.find(t=>t.id===m.id),was=(old0&&old0.fields)||{};
     const same=(vals)=>Object.keys(vals).every(k=>(vals[k]||'')===(was[k]||''));
     const o={req:rs.join(', '),ts:$('tts').value,title:v('ttl'),pre:$('tpre').value.trim(),data:$('tdat').value.trim(),steps:$('tsp').value.trim(),exp:v('tex'),act:v('tac'),st:$('tstt').value,bug:v('tbg'),auto:$('tau').value,com:v('tcm')};
     let id=m.id,designChanged=true;
     if(p.tcInfo){const old=id&&p.tc.find(t=>t.id===id);
-      designChanged=!old||old.link.state!=='ok'||['ts','title','pre','data','steps','exp','auto'].some(k=>o[k]!==old[k])||!same(ex.ai); // saving a changed link refreshes it: that is how it is reviewed
+      designChanged=!old||!['ok','none'].includes(old.link.state)||['ts','title','pre','data','steps','exp','auto'].some(k=>o[k]!==old[k])||!same(ex.ai); // saving a changed link refreshes it: that is how it is reviewed
       const resultChanged=old?['act','st','bug','com'].some(k=>o[k]!==old[k])||!same(ex.tester):o.st!=='Not tested'||!!(o.act||o.bug||o.com)||Object.values(ex.tester).some(Boolean);
       try{let r;
-        if(designChanged){const body={scenario_code:o.ts,title:o.title,preconditions:o.pre,test_data:o.data,steps:o.steps,expected_result:o.exp,automation:o.auto,fields:ex.ai};
+        if(designChanged){const body={...(o.ts?{scenario_code:o.ts}:{}),title:o.title,preconditions:o.pre,test_data:o.data,steps:o.steps,expected_result:o.exp,automation:o.auto,fields:ex.ai};
           r=id?await api.updateTestCase(p.id,id,body):await api.addTestCase(p.id,body);if(!id)id=r.test_cases[r.test_cases.length-1].code}
         if(resultChanged)r=await api.recordResult(p.id,id,{status:o.st,actual_result:o.act,bug_ticket:o.bug,comment:o.com,fields:ex.tester}); // never a new version
         if(r)applyTc(p,r)}

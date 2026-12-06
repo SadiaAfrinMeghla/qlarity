@@ -116,6 +116,17 @@ window.api = (() => {
     createFormat: (data) => request("POST", "/test-case-formats", data),
     updateFormat: (id, data) => request("PATCH", `/test-case-formats/${id}`, data),
     deleteFormat: (id) => request("DELETE", `/test-case-formats/${id}`),
+    previewTestCaseImport: (projectId, file) => {
+      const form = new FormData();
+      form.append("file", file);
+      return request("POST", `/projects/${projectId}/test-cases/import/preview`, form); // reads the file only: nothing is saved, no AI
+    },
+    importTestCases: (projectId, file, plan) => {
+      const form = new FormData(); // the same file again, with what the person confirmed in the preview
+      form.append("file", file);
+      form.append("plan", JSON.stringify(plan));
+      return request("POST", `/projects/${projectId}/test-cases/import`, form);
+    },
     questionsEmail: async (projectId) => {
       const response = await fetch(`${BASE}/projects/${projectId}/questions/export.txt`).catch(() => null);
       if (!response || !response.ok) throw new Error("Could not prepare the email. Is the server running?");

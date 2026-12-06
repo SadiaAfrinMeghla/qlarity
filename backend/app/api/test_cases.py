@@ -2,14 +2,24 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, Response, UploadFile, status
+from pydantic import ValidationError
 from sqlmodel import Session
 
 from ..ai import base
 from ..ai.factory import get_provider
 from ..db.session import get_session
-from ..schemas.test_case import ResultIn, TestCaseIn, TestCaseSetRead, TestCaseUpdate, TestCaseVersionRead
-from ..services import test_case_export
+from ..schemas.test_case import (
+    ImportPlan,
+    ImportPreviewRead,
+    ImportResultRead,
+    ResultIn,
+    TestCaseIn,
+    TestCaseSetRead,
+    TestCaseUpdate,
+    TestCaseVersionRead,
+)
+from ..services import test_case_export, test_case_import
 from ..services import test_cases as service
 from ..services.features import FeatureNotFoundError
 from ..services.projects import ProjectNotFoundError
@@ -47,6 +57,69 @@ def _http(error: Exception) -> HTTPException:
 
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
+
+
+def _excel(file: UploadFile) -> bytes:
+    data = file.file.read(MAX_IMPORT_BYTES + 1)
+    if len(data) > MAX_IMPORT_BYTES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The file is larger than 10 MB.")
+    if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Upload an Excel file (.xlsx). In Google Sheets: File > Download > .xlsx.",
+        )
+    return data
+
+
+@router.post(
+    "/import/preview",
+    response_model=ImportPreviewRead,
+    summary="Preview an import of existing test cases from Excel",
+    responses={**NOT_FOUND, **INVALID},
+)
+def import_preview(project_id: DbId, file: UploadFile = File(...), session: Session = Depends(get_session)):
+    """One sheet per feature: each sheet's feature (same name, or a new one), rows and examples, each column's
+    guessed role and each status label's meaning. Saves nothing and never calls the AI."""
+    data = _excel(file)
+    try:
+        return test_case_import.preview(session, project_id, data)
+    except ProjectNotFoundError as error:
+        raise _http(error)
+    except test_case_import.ImportInvalidError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
+
+
+@router.post(
+    "/import",
+    response_model=ImportResultRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Import existing test cases from Excel",
+    responses={**NOT_FOUND, **INVALID},
+)
+def import_cases(
+    project_id: DbId,
+    file: UploadFile = File(...),
+    plan: str = Form(..., description='JSON: {"columns": {name: role}, "sheets": [{"sheet", "include", '
+                                      '"feature_id" or "new_feature", "replace"}]}'),
+    session: Session = Depends(get_session),
+):  # fmt: skip
+    """Saves a new Draft version: the imported cases are not linked to scenarios, keep their feature and results,
+    and get new TC codes (the original ID is kept as an extra column). Approve each feature as usual."""
+    data = _excel(file)
+    try:
+        chosen = ImportPlan.model_validate_json(plan).model_dump()
+    except ValidationError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The import plan is not valid.")
+    try:
+        case_set, summary = test_case_import.run(session, project_id, data, chosen)
+    except ProjectNotFoundError as error:
+        raise _http(error)
+    except FeatureNotFoundError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That feature does not exist.")
+    except test_case_import.ImportInvalidError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error))
+    return {"summary": summary, "test_cases": service.describe(session, case_set)}
 
 
 @router.get(

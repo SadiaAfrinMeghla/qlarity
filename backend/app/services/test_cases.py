@@ -79,7 +79,10 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
     for case in _cases(session, case_set.id):
         now = current.get(case.scenario_code)
         snapshot = {"title": case.scenario_title, "requirement_codes": case.requirement_codes}
-        state = "missing" if now is None else "ok" if now == snapshot else "changed"
+        state = (
+            "none" if not case.scenario_code  # imported, not linked yet: nothing to compare
+            else "missing" if now is None else "ok" if now == snapshot else "changed"
+        )  # fmt: skip
         link = {"code": case.scenario_code, **snapshot, "state": state,
                 "current_title": now["title"] if now else "",
                 "current_requirement_codes": now["requirement_codes"] if now else []}  # fmt: skip
@@ -89,7 +92,7 @@ def describe(session: Session, case_set: TestCaseSet) -> dict[str, Any]:
     for case, shown in zip(cases, formats.display_ids(fmt, cases), strict=True):
         case["display_id"] = shown  # the ID in the team's format, e.g. TC-001 again in each feature's sheet
 
-    covered = {case["scenario"]["code"] for case in cases}
+    covered = {case["scenario"]["code"] for case in cases if case["scenario"]["code"]}
     scenarios = _current_scenarios(session, current_set)
     tagged = _review_reasons(session, case_set, current_set, cases, scenarios)
     counts = {status.value: 0 for status in ExecutionStatus}
@@ -131,7 +134,8 @@ def generate(
     Unapproved or out-of-date scenarios are a warning (a block in guided mode); no scenarios at all is a block.
     With `feature_id`, only that feature's scenarios go to the AI: its old test cases are replaced, every other
     feature's test cases are copied unchanged with their results, and the new cases get codes after the highest
-    the project has used, so no code is ever reused.
+    the project has used, so no code is ever reused. Imported test cases that are not linked to a scenario are the
+    team's own work: they are always kept, results included.
     """
     project = get_project(session, project_id)
     scenario_set = check_ready(session, project_id, accept_warnings, feature_id)
@@ -161,10 +165,15 @@ def generate(
     )
     result = agent.generate(provider, data)  # slow: one AI request per batch of scenarios
 
-    previous = _latest_or_none(session, project_id) if feature_id is not None else None
-    first = _highest_code(session, project_id) if feature_id is not None else 0
+    previous = _latest_or_none(session, project_id)
+    kept = []  # copied unchanged: imported cases, and with feature_id every other feature's cases
+    if previous is not None:
+        feature_of = _case_features(session, project_id, _scenario_snapshots(session, scenario_set))
+        kept = [c for c in _cases(session, previous.id)
+                if not c.scenario_code or (feature_id is not None and feature_of(c) != feature_id)]  # fmt: skip
+    first = _highest_code(session, project_id) if feature_id is not None or kept else 0
     now = _prints(chosen)
-    if previous is not None:  # the other features keep their own baseline, so their changes still show
+    if previous is not None and feature_id is not None:  # the other features keep their baseline, so changes show
         now = {**{c: v for c, v in _saved_prints(session, previous).items() if v[0] != feature_id}, **now}
     case_set = TestCaseSet(
         project_id=project_id,
@@ -175,17 +184,16 @@ def generate(
         scenario_set_id=scenario_set.id,
         built_from=built_from_inputs(session, project, scenario_set),
         scenario_prints=now,
-        approved_features=[f for f in previous.approved_features if f != feature_id] if previous else [],
+        approved_features=(
+            [f for f in previous.approved_features if f != feature_id] if previous and feature_id is not None else []
+        ),
     )
     session.add(case_set)
     session.flush()  # gives the set its id, inside the same transaction
-    if previous is not None:  # the other features' test cases, exactly as they were, results included
-        feature_of = _case_features(session, project_id, _scenario_snapshots(session, scenario_set))
-        for case in _cases(session, previous.id):
-            if feature_of(case) != feature_id:
-                session.add(TestCase(**case.model_dump(exclude={"id", "set_id"}), set_id=case_set.id))
+    for case in kept:  # exactly as they were, results included
+        session.add(TestCase(**case.model_dump(exclude={"id", "set_id"}), set_id=case_set.id))
     for number, item in enumerate(result["test_cases"], start=first + 1):
-        code = f"TC-{number:03d}" if feature_id is not None else item["code"]
+        code = f"TC-{number:03d}" if first else item["code"]
         session.add(TestCase(set_id=case_set.id, **_design(item), code=code,
                              scenario_code=item["scenario_code"], scenario_title=item["scenario_title"],
                              requirement_codes=item["requirement_codes"]))  # fmt: skip
@@ -212,7 +220,7 @@ def update_case(session: Session, project_id: int, code: str, changes: dict[str,
     """Change a case's design. Saving its scenario_code refreshes the snapshot, which is how a link is reviewed."""
     snapshot = _known_scenario(session, project_id, changes["scenario_code"]) if "scenario_code" in changes else None
     old = _find_case(session, latest_set(session, project_id), code)  # 404 before anything is copied
-    touched = {_scenario_feature(session, project_id, old.scenario_code, old.requirement_codes)}
+    touched = {_feature_of(session, project_id, old)}
     if snapshot is not None:
         touched.add(_scenario_feature(session, project_id, snapshot["scenario_code"]))
     case_set = _editable_set(session, project_id, touched)
@@ -231,7 +239,7 @@ def update_case(session: Session, project_id: int, code: str, changes: dict[str,
 
 def delete_case(session: Session, project_id: int, code: str) -> TestCaseSet:
     old = _find_case(session, latest_set(session, project_id), code)
-    touched = {_scenario_feature(session, project_id, old.scenario_code, old.requirement_codes)}
+    touched = {_feature_of(session, project_id, old)}
     case_set = _editable_set(session, project_id, touched)
     session.delete(_find_case(session, case_set, code))
     session.commit()
@@ -277,7 +285,7 @@ def mark_reviewed(
     if not row["needs_review"]:
         raise TestCaseBlockedError("Nothing to review: these test cases already match the current scenarios.")
     mine = [c for c in details["test_cases"] if feature_id in (None, c["feature_id"])]
-    unresolved = sorted({c["scenario"]["code"] for c in mine if c["scenario"]["state"] != "ok"})
+    unresolved = sorted({c["scenario"]["code"] for c in mine if c["scenario"]["state"] in ("changed", "missing")})
     if unresolved:
         raise TestCaseBlockedError(
             f"Review the links to {', '.join(unresolved)} first: edit each test case that tests them and save it."
@@ -315,7 +323,9 @@ def approve(
             if feature_id is None
             else "This feature's test cases are already approved."
         )
-    _scenarios_to_build_on(session, project, accept_warnings, feature_id)
+    mine = [c for c in details["test_cases"] if feature_id in (None, c["feature_id"])]
+    if any(c["scenario"]["code"] for c in mine):  # imported cases not linked yet need no scenarios
+        _scenarios_to_build_on(session, project, accept_warnings, feature_id)
     if row["needs_review"]:
         raise TestCaseBlockedError("These test cases need review: " + " ".join(row["review_reasons"]))
     if not row["test_cases"]:
@@ -335,14 +345,18 @@ def approve(
 def _case_features(session: Session, project_id: int, scenarios: dict[str, dict[str, Any]]):
     """A function giving a case's feature: its scenario's feature (the scenario's first requirement's feature).
 
-    If the scenario is gone, the case's own first requirement code decides.
+    If the scenario is gone, the case's own first requirement code decides. An imported case not linked yet keeps
+    its own feature.
     """
     feature_of = {r.code: r.feature_id for r in _requirements(session, project_id)}
 
     def feature(case: TestCase) -> int | None:
+        if not case.scenario_code:
+            return case.feature_id
         codes = scenarios[case.scenario_code]["requirement_codes"] if case.scenario_code in scenarios else []
         codes = codes or case.requirement_codes
-        return feature_of.get(codes[0]) if codes else None
+        found = feature_of.get(codes[0]) if codes else None
+        return found if found is not None else case.feature_id
 
     return feature
 
@@ -412,7 +426,8 @@ def _review_reasons(
 ) -> list[tuple[int | None, str]]:
     """(feature id, sentence) for each reason the cases need review, so each feature sees only its own.
 
-    Each feature's cases are compared with that feature's scenarios as they were when its cases were made.
+    Each feature's cases are compared with that feature's scenarios as they were when its cases were made. A
+    feature whose cases were only imported was never built on scenarios, so its scenarios are not compared.
     """
     reasons: list[tuple[int | None, str]] = []
     linked = set()
@@ -426,13 +441,20 @@ def _review_reasons(
                             f"{case['code']} tests {link['code']}, which changed: {_what_changed(link)}."))  # fmt: skip
             linked.add(link["code"])
     saved = _saved_prints(session, case_set)
-    if not saved:  # an old set with no record of its scenarios
-        if current_set is None or current_set.id != case_set.scenario_set_id:
+    if not saved:  # an old set with no record of its scenarios (or one with only imported cases)
+        built = case_set.scenario_set_id is not None or any(c["scenario"]["code"] for c in cases)
+        if built and (current_set is None or current_set.id != case_set.scenario_set_id):
             reasons.insert(0, (None, "The test scenarios changed after these test cases were made."))
         return reasons
     now = _prints(scenarios)
     subject = "these test cases were made"
+    built_on = {feature_id for feature_id, _ in saved.values()} | {
+        c["feature_id"] for c in cases if c["scenario"]["code"]
+    }
+    imported_only = {c["feature_id"] for c in cases} - built_on
     for code, (feature_id, fingerprint) in now.items():
+        if feature_id in imported_only:
+            continue  # never built on scenarios: its scenarios are shown as not covered, not as a change
         if code not in saved:
             reasons.append((feature_id, f"{code} was added after {subject}."))
         elif saved[code][1] != fingerprint and code not in linked:
@@ -517,6 +539,14 @@ def _scenario_feature(
     codes = snapshot["requirement_codes"] if snapshot else fallback_codes or []
     feature_of = {r.code: r.feature_id for r in _requirements(session, project_id)}
     return feature_of.get(codes[0]) if codes else None
+
+
+def _feature_of(session: Session, project_id: int, case: TestCase) -> int | None:
+    """One case's feature (see _case_features)."""
+    if not case.scenario_code:
+        return case.feature_id
+    found = _scenario_feature(session, project_id, case.scenario_code, case.requirement_codes)
+    return found if found is not None else case.feature_id
 
 
 def _what_changed(link: dict[str, Any]) -> str:

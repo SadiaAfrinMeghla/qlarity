@@ -73,9 +73,12 @@ class TestCase(SQLModel, table=True):
     code: str = Field(max_length=20)  # TC-001
 
     # The link: the scenario's code, plus a snapshot of its title and requirement codes when the link was made.
-    scenario_code: str = Field(max_length=20, index=True)  # TS-003
+    scenario_code: str = Field(max_length=20, index=True)  # TS-003, or "" for an imported case not linked yet
     scenario_title: str = ""
     requirement_codes: list[str] = Field(default_factory=list, sa_type=JSON)  # ["REQ-001"]; the RTM counts by these
+    # An imported case is not linked yet (scenario_code ""), so its feature is kept here. A linked case leaves it
+    # empty: its feature comes from its scenario's requirements.
+    feature_id: int | None = Field(default=None, foreign_key="features.id", ondelete="SET NULL", index=True)
 
     # Design: versioned.
     title: str
